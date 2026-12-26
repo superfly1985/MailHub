@@ -22,6 +22,7 @@ import { loadPref, savePref } from "../lib/prefs";
 import { useAccounts, useAllFolders, useDrafts } from "../lib/queries";
 import { INBOX_ALL, type Selection, useUi } from "../lib/store";
 import type { Folder as FolderT, FolderRole } from "../lib/types";
+import { IconButton } from "./ui";
 
 export const STARRED_ALL: Selection = { scope: "all", starred: true, title: "星标邮件" };
 export const DRAFTS_ALL: Selection = { scope: "all", drafts: true, title: "草稿箱" };
@@ -155,7 +156,8 @@ export function Sidebar() {
       title={label}
       onClick={onClick}
       className={cn(
-        "flex h-9 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-[0.929rem] transition-colors duration-100",
+        // 宽度跟内容走、不用 flex-1 拉满：拉满的格子会把激活底色一直顶到文字边上
+        "flex h-9 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[0.929rem] transition-colors duration-100",
         active ? "bg-accent-soft font-medium text-accent-fg" : "text-fg-2 hover:bg-surface-2 hover:text-fg",
       )}
     >
@@ -169,6 +171,10 @@ export function Sidebar() {
       <div className="flex items-center gap-2.5 px-4 pb-1 pt-4">
         <Logo />
         <span className="text-[1.071rem] font-semibold tracking-tight">MailHub</span>
+        {/* 设置挪到标题旁：底栏三个带字的标签加齿轮挤不下，活性底色会贴住文字 */}
+        <IconButton label="设置" onClick={() => openSettings("general")} className="ml-auto">
+          <Settings className="h-4 w-4" />
+        </IconButton>
       </div>
 
       <div className="px-3 pb-3 pt-3">
@@ -265,19 +271,10 @@ export function Sidebar() {
         )}
       </nav>
 
-      <div className="flex items-center gap-1.5 border-t border-line px-2 py-1.5">
+      <div className="flex items-center justify-center gap-1.5 border-t border-line px-2 py-1.5">
         {navItem(page === "mail", "邮件", <Inbox className="h-4 w-4" />, () => setPage("mail"))}
         {navItem(page === "contacts", "通讯录", <Users className="h-4 w-4" />, () => setPage("contacts"))}
         {navItem(page === "stats", "统计", <ChartColumn className="h-4 w-4" />, () => setPage("stats"))}
-        <button
-          type="button"
-          title="设置"
-          aria-label="设置"
-          onClick={() => openSettings("general")}
-          className="flex h-9 w-8 shrink-0 items-center justify-center rounded-md text-fg-2 transition-colors hover:bg-surface-2 hover:text-fg"
-        >
-          <Settings className="h-4 w-4" />
-        </button>
       </div>
     </aside>
   );
