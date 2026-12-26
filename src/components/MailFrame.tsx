@@ -11,8 +11,7 @@ const CID_BASE = "http://mailhub.localhost/cid";
 const REMOTE_IMG = /<img[^>]+src=["'](?:https?:)?\/\//i;
 
 const STYLE = `
-/* 横向可滚：营销邮件常用定宽容器，窄窗里放不下，裁掉比滚动更难接受 */
-html { font: 14px/1.7 "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif; color: #1b1d21; background: #fbfcfd; -webkit-text-size-adjust: 100%; overflow-y: hidden; overflow-x: auto; }
+html { font: 14px/1.7 "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif; color: #1b1d21; background: #fbfcfd; -webkit-text-size-adjust: 100%; overflow: hidden; }
 /* 正文统一留内边距：裸 HTML（一行一个 <p> 没有自带样式）会贴到卡片边缘，
    纯文本同样受益。!important 防止邮件自带样式把 padding 抹成 0 */
 body { margin: 0; padding: 12px 16px !important; overflow-wrap: anywhere; word-break: break-word; user-select: text; cursor: auto; }
@@ -25,11 +24,6 @@ pre, code, kbd { font-family: "Cascadia Mono", Consolas, monospace; font-size: 1
 pre { white-space: pre-wrap; }
 table { max-width: 100%; }
 hr { border: 0; border-top: 1px solid #e2e4e8; margin: 16px 0; }
-/* 横向滚动条跟界面一样细，默认的粗滚动条在卡片里很突兀 */
-* { scrollbar-width: thin; scrollbar-color: rgba(27, 29, 33, 0.3) transparent; }
-*::-webkit-scrollbar { width: 8px; height: 8px; }
-*::-webkit-scrollbar-thumb { background: rgba(27, 29, 33, 0.28); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
-*::-webkit-scrollbar-track { background: transparent; }
 /* 内边距由 body 统一提供，这里只管纯文本特有的换行和行距 */
 .plain { margin: 0; white-space: pre-wrap; font-family: inherit; line-height: 1.6; }
 `;
@@ -97,17 +91,33 @@ function fmtDateCn(sec: number | null): string {
 
 export function MailFrame({ html, remote }: { html: string; remote: boolean }) {
   const ref = useRef<HTMLIFrameElement>(null);
-  const [height, setHeight] = useState(80);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState({ scale: 1, frameW: 0, fullH: 80, h: 80 });
   const doc = useMemo(() => buildDoc(html, remote), [html, remote]);
   const openCompose = useUi((s) => s.openCompose);
 
   useEffect(() => {
     const frame = ref.current;
     if (!frame) return;
-    let observer: ResizeObserver | undefined;
+    let inner: ResizeObserver | undefined;
+    let outer: ResizeObserver | undefined;
+    // 内容比容器宽（营销邮件的定宽容器）：整个 iframe 等比缩小到正好放下，
+    // 相当于 PDF 的适宽缩放，排版完整不裁字。scale 压在 iframe 元素上，
+    // 布局高度不变，所以外层 div 的高度要乘上 scale
     const fit = () => {
+      const wrap = wrapRef.current;
       const root = frame.contentDocument?.documentElement;
-      if (root) setHeight(Math.ceil(root.scrollHeight) + 4);
+      if (!wrap || !root) return;
+      const w = wrap.clientWidth;
+      if (!w) return;
+      const contentW = Math.max(root.scrollWidth, frame.contentDocument?.body?.scrollWidth ?? 0);
+      const contentH = Math.ceil(root.scrollHeight) + 4;
+      const scale = contentW > w + 1 ? Math.max(0.3, w / contentW) : 1;
+      setFit(
+        scale < 1
+          ? { scale, frameW: Math.ceil(contentW), fullH: contentH, h: Math.ceil(contentH * scale) + 4 }
+          : { scale: 1, frameW: 0, fullH: contentH, h: contentH },
+      );
     };
     // 正文里的链接交给系统浏览器打开；mailto 直接写信
     const onClick = (e: MouseEvent) => {
@@ -125,30 +135,42 @@ export function MailFrame({ html, remote }: { html: string; remote: boolean }) {
     const onLoad = () => {
       const d = frame.contentDocument;
       if (!d) return;
-      observer?.disconnect();
+      inner?.disconnect();
+      outer?.disconnect();
       fit();
-      observer = new ResizeObserver(fit);
-      if (d.documentElement) observer.observe(d.documentElement);
+      inner = new ResizeObserver(fit);
+      if (d.documentElement) inner.observe(d.documentElement);
+      // 容器宽度变了（拖分隔条、改窗口大小）也要重算缩放
+      outer = new ResizeObserver(fit);
+      if (wrapRef.current) outer.observe(wrapRef.current);
       d.querySelectorAll("img").forEach((img) => img.addEventListener("load", fit));
       d.addEventListener("click", onClick);
     };
     frame.addEventListener("load", onLoad);
     return () => {
       frame.removeEventListener("load", onLoad);
-      observer?.disconnect();
+      inner?.disconnect();
+      outer?.disconnect();
       frame.contentDocument?.removeEventListener("click", onClick);
     };
   }, [doc, openCompose]);
 
   return (
-    <iframe
-      ref={ref}
-      title="邮件正文"
-      sandbox="allow-same-origin"
-      srcDoc={doc}
-      style={{ height, minHeight: 80 }}
-      className="block w-full border-0"
-    />
+    <div ref={wrapRef} className="overflow-hidden" style={{ height: fit.h }}>
+      <iframe
+        ref={ref}
+        title="邮件正文"
+        sandbox="allow-same-origin"
+        srcDoc={doc}
+        style={{
+          width: fit.frameW || undefined,
+          height: fit.fullH,
+          transform: fit.scale < 1 ? `scale(${fit.scale})` : undefined,
+          transformOrigin: "0 0",
+        }}
+        className="block w-full border-0"
+      />
+    </div>
   );
 }
 
