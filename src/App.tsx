@@ -5,6 +5,7 @@ import { ReadingPane } from "./components/ReadingPane";
 import { SettingsModal } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
 import { Toasts } from "./components/ui";
+import { cn } from "./lib/cn";
 import { useAppEvents } from "./lib/events";
 import { loadPref, savePref } from "./lib/prefs";
 import { useAccounts, useSettings } from "./lib/queries";
@@ -83,7 +84,10 @@ function MailMain({ paneOff, selectedId }: { paneOff: boolean; selectedId: numbe
   return (
     <main ref={mainRef} className="flex min-w-0 flex-1">
       {(!paneOff || selectedId === null) && (
-        <div className="flex min-w-0 shrink-0 grow-0 flex-col" style={paneOff ? undefined : { width: `${split * 100}%` }}>
+        <div
+          className={cn("flex min-w-0 flex-col", !paneOff && "shrink-0 grow-0")}
+          style={paneOff ? undefined : { width: `${split * 100}%` }}
+        >
           <MessageList />
         </div>
       )}
