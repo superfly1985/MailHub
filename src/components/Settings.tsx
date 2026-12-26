@@ -254,6 +254,21 @@ function UpdateSection() {
   const error = useUpdate((s) => s.error);
   const runCheck = useUpdate((s) => s.runCheck);
   const pushToast = useUi((s) => s.pushToast);
+  // 当前版本和检查结果放同一行：原来当前版本在「数据」区块、新版本在这里，隔着一段不好对照
+  const [version, setVersion] = useState("");
+  useEffect(() => {
+    void system.info().then((i) => setVersion(i.version)).catch(() => {});
+  }, []);
+  const cur = version ? `当前版本 v${version}` : "";
+  const statusLine = phase === "available" && update
+    ? `${cur}　→　新版本 v${update.version}`
+    : phase === "latest"
+      ? `${cur}　·　已是最新版本`
+      : phase === "checking"
+        ? `${cur}　·　正在检查更新…`
+        : phase === "error"
+          ? `${cur}　·　检查失败`
+          : cur;
   // 下载安装是本组件的事：进行中的进度和装完待重启都是局部状态
   const [install, setInstall] = useState<null | { got: number; total: number | null } | "done">(null);
   // 「暂不更新」只收起这一块：红点保留，再点检查更新会重新展开
@@ -292,6 +307,8 @@ function UpdateSection() {
   return (
     <Section title="更新" id="update-section">
       <div className="space-y-3 text-[0.929rem]">
+        {cur && <div className="font-medium text-fg">{statusLine}</div>}
+        {phase === "error" && <div className="text-danger">{error}</div>}
         {(phase === "never" || (phase === "available" && dismissed)) && (
           <div className="flex items-center gap-3">
             <Button size="sm" onClick={() => void runCheck()}>
@@ -304,34 +321,29 @@ function UpdateSection() {
         {phase === "checking" && (
           <div className="flex items-center gap-3 text-fg-2">
             <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-            正在检查更新…
           </div>
         )}
         {phase === "latest" && (
           <div className="flex items-center gap-3">
-            <span className="text-fg-2">已是最新版本</span>
             <Button size="sm" variant="ghost" onClick={() => void runCheck()}>
               再查一次
             </Button>
           </div>
         )}
         {phase === "error" && (
-          <div className="space-y-2">
-            <div className="text-danger">检查失败：{error}</div>
-            <Button size="sm" onClick={() => void runCheck()}>
-              重试
-            </Button>
-          </div>
+          <Button size="sm" onClick={() => void runCheck()}>
+            重试
+          </Button>
         )}
         {phase === "available" && update && !dismissed && (
           <div className="space-y-2">
-            <div className="text-fg-2">
-              新版本 <span className="font-medium text-fg">{update.version}</span>
-              {install && install !== "done" && install.total != null && <span className="ml-2 text-xs text-fg-3">{fmtMB(install.total)}</span>}
-            </div>
+            {install && install !== "done" && install.total != null && (
+              <div className="text-xs text-fg-3">共 {fmtMB(install.total)}</div>
+            )}
             {update.body && (
-              <div className="max-h-32 whitespace-pre-wrap overflow-y-auto rounded-md bg-surface-2 px-3 py-2 text-xs leading-relaxed text-fg-3">
-                {update.body}
+              <div className="max-h-32 overflow-y-auto rounded-md bg-surface-2 px-3 py-2 text-xs leading-relaxed text-fg-3">
+                <div className="mb-1 font-medium text-fg-2">v{update.version} 更新内容</div>
+                <div className="whitespace-pre-wrap">{update.body}</div>
               </div>
             )}
             {install === "done" ? (
