@@ -447,8 +447,13 @@ impl Service {
             &[],
             None,
             OP_TIMEOUT,
-        )?
-        .error_for_status()?;
+        )?;
+        // 服务器防枚举：没注册的用户名和参数缺失回同一个 404。参数是我们自己拼的，
+        // 走到这里 404 只可能是「没注册」，照原文显示「参数缺失」用户根本看不懂
+        if resp.status == 404 {
+            return Err(Error::config("这个用户名还没注册，先在设置里「注册云端账号」"));
+        }
+        let resp = resp.error_for_status()?;
         let params: Value = serde_json::from_slice(&resp.body)?;
         let salt = params["salt"].as_str().unwrap_or_default().to_string();
         let iters = params["kdf_iters"].as_u64().unwrap_or(0) as u32;
@@ -1002,9 +1007,10 @@ mod tests {
         // 同名再注册被拒
         assert!(service.online_register("alice", "password123", Some("WELCOME")).is_err());
 
-        // 登录：密码错 → 401；用户名不存在 → 参数就取不到
+        // 登录：密码错 → 401；用户名不存在 → 提示去注册，不把防枚举的原文漏出来
         assert!(service.online_login("alice", "wrong-pass").is_err());
-        assert!(service.online_login("nobody", "password123").is_err());
+        let not_registered = service.online_login("nobody", "password123").unwrap_err();
+        assert!(not_registered.to_string().contains("还没注册"));
         assert!(service.online_login("alice", "password123").is_ok());
     }
 
