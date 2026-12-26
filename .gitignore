@@ -31,11 +31,11 @@ dist-ssr
 *.db-shm
 *.db-wal
 
-# MailHub 本机数据与密文，绝不入库
+# MailHub 本机数据与密文，绝不入库（根目录锚定，别挡住 crates 里的同名源码目录）
 runtime.json
 *.mailhubbak
-mail/
-files/
+/mail/
+/files/
 *.db
 
 # 环境变量与密钥（授权码绝不入库），系统临时文件
