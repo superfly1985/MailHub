@@ -1,5 +1,7 @@
 // 日期、大小、头像颜色这类小工具。
 
+import type { FolderRole } from "./types";
+
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /** 列表里的时间：今天只显示时刻，今年显示月日，更早显示年月日 */
@@ -94,4 +96,17 @@ export function htmlToText(html: string): string {
     el.append("\n");
   });
   return (doc.body.textContent ?? "").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/** 各家服务器报的文件夹名有中有英（INBOX / Junk / Sent Messages…），系统文件夹按角色统一成中文；自定义文件夹保留原名 */
+export function folderDisplayName(f: { role: FolderRole; display_name: string }): string {
+  const byRole: Partial<Record<FolderRole, string>> = {
+    inbox: "收件箱",
+    sent: "已发送",
+    drafts: "草稿箱",
+    trash: "已删除",
+    junk: "垃圾邮件",
+    archive: "归档",
+  };
+  return byRole[f.role] ?? f.display_name;
 }

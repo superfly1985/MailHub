@@ -25,7 +25,7 @@ import { Avatar } from "./Avatar";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { Button, EmptyState, Spinner } from "./ui";
 import { cn } from "../lib/cn";
-import { fmtDate, fmtRelative } from "../lib/format";
+import { folderDisplayName, fmtDate, fmtRelative } from "../lib/format";
 import { api } from "../lib/api";
 import { downloadAllAttachments } from "../lib/download";
 import { forwardPrefill, replyAllPrefill, replyPrefill } from "../lib/composePrefill";
@@ -292,7 +292,7 @@ function MessageContextMenu({
       label: "移动到",
       sub: (menu.folders ?? [])
         .filter((f) => f.id !== m.folder_id)
-        .map((f) => ({ label: f.display_name, onClick: () => void move([m.id], f.id) })),
+        .map((f) => ({ label: folderDisplayName(f), onClick: () => void move([m.id], f.id) })),
     },
     { icon: <MailOpen />, label: m.unread ? "标为已读" : "标为未读", onClick: () => void setFlags([m.id], { unread: !m.unread }) },
     { icon: <Star />, label: m.starred ? "取消星标" : "星标", onClick: () => void setFlags([m.id], { starred: !m.starred }) },

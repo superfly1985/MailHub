@@ -11,7 +11,8 @@ const CID_BASE = "http://mailhub.localhost/cid";
 const REMOTE_IMG = /<img[^>]+src=["'](?:https?:)?\/\//i;
 
 const STYLE = `
-html { font: 14px/1.7 "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif; color: #1b1d21; background: #fbfcfd; -webkit-text-size-adjust: 100%; overflow: hidden; }
+/* 横向可滚：营销邮件常用定宽容器，窄窗里放不下，裁掉比滚动更难接受 */
+html { font: 14px/1.7 "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif; color: #1b1d21; background: #fbfcfd; -webkit-text-size-adjust: 100%; overflow-y: hidden; overflow-x: auto; }
 /* 正文统一留内边距：裸 HTML（一行一个 <p> 没有自带样式）会贴到卡片边缘，
    纯文本同样受益。!important 防止邮件自带样式把 padding 抹成 0 */
 body { margin: 0; padding: 12px 16px !important; overflow-wrap: anywhere; word-break: break-word; user-select: text; cursor: auto; }
@@ -24,6 +25,11 @@ pre, code, kbd { font-family: "Cascadia Mono", Consolas, monospace; font-size: 1
 pre { white-space: pre-wrap; }
 table { max-width: 100%; }
 hr { border: 0; border-top: 1px solid #e2e4e8; margin: 16px 0; }
+/* 横向滚动条跟界面一样细，默认的粗滚动条在卡片里很突兀 */
+* { scrollbar-width: thin; scrollbar-color: rgba(27, 29, 33, 0.3) transparent; }
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-thumb { background: rgba(27, 29, 33, 0.28); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+*::-webkit-scrollbar-track { background: transparent; }
 /* 内边距由 body 统一提供，这里只管纯文本特有的换行和行距 */
 .plain { margin: 0; white-space: pre-wrap; font-family: inherit; line-height: 1.6; }
 `;

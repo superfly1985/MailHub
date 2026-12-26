@@ -28,7 +28,7 @@ import { Button, EmptyState, IconButton, Spinner } from "./ui";
 import { api, system } from "../lib/api";
 import { cn } from "../lib/cn";
 import { downloadAllAttachments } from "../lib/download";
-import { fmtFullDate, fmtSize, isImage } from "../lib/format";
+import { folderDisplayName, fmtFullDate, fmtSize, isImage } from "../lib/format";
 import { forwardPrefill, replyAllPrefill, replyPrefill } from "../lib/composePrefill";
 import { useFolders, useMailActions, useMessage, useSettings } from "../lib/queries";
 import { toastError, useUi } from "../lib/store";
@@ -238,7 +238,7 @@ function Toolbar({ d, onReply, onReplyAll, onForward }: { d: MessageDetail; onRe
                   }}
                   className="flex h-8 w-full items-center rounded-md px-2.5 text-left text-[0.929rem] hover:bg-surface-2"
                 >
-                  <span className="truncate">{f.display_name}</span>
+                  <span className="truncate">{folderDisplayName(f)}</span>
                 </button>
               ))}
           </div>

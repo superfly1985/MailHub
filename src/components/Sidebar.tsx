@@ -17,7 +17,7 @@ import {
 import { Fragment, useState, type ComponentType, type ReactNode } from "react";
 
 import { cn } from "../lib/cn";
-import { fmtRelative } from "../lib/format";
+import { folderDisplayName, fmtRelative } from "../lib/format";
 import { loadPref, savePref } from "../lib/prefs";
 import { useAccounts, useAllFolders, useDrafts } from "../lib/queries";
 import { INBOX_ALL, type Selection, useUi } from "../lib/store";
@@ -238,12 +238,14 @@ export function Sidebar() {
                     className="min-w-0 flex-1 pt-0.5 text-left"
                     title={`${account.label || account.email} 的收件箱`}
                   >
-                    {/* 名字长了折两行显示全；@ 和 . 后给断行机会，别把域名劈开 */}
-                    <span className="line-clamp-2 break-all text-xs font-semibold leading-snug text-fg-2">
-                      {account.email.split(/(?<=[@.])/).map((part, i) => (
+                    {/* 名字长了折两行显示全。不能开 break-all：它允许在任意字符断行，
+                        有了它 wbr 形同虚设，域名照样被劈开。只在 @ 后给断行点，
+                        overflow-wrap:anywhere 兜底超长的极端情况 */}
+                    <span className="line-clamp-2 text-xs font-semibold leading-snug text-fg-2 [overflow-wrap:anywhere]">
+                      {account.email.split(/(@)/).map((part, i) => (
                         <Fragment key={i}>
                           {part}
-                          {/[@.]$/.test(part) && <wbr />}
+                          {part === "@" && <wbr />}
                         </Fragment>
                       ))}
                     </span>
@@ -301,16 +303,16 @@ function FolderItem({
 }) {
   const setPage = useUi((s) => s.setPage);
   const icon = ROLE_ICON[folder.role] ?? Folder;
-  const sel: Selection = { scope: folder.account_id, folderId: folder.id, title: folder.display_name };
+  const sel: Selection = { scope: folder.account_id, folderId: folder.id, title: folderDisplayName(folder) };
   return (
     <SideItem
       icon={icon}
-      label={folder.display_name}
+      label={folderDisplayName(folder)}
       count={folder.unread}
       countMuted={folder.role !== "inbox"}
       active={active && (sameSelection(selection, sel) || (alsoActive && sameSelection(selection, INBOX_ALL)))}
       indent
-      title={`${folder.display_name} · 共 ${folder.total} 封`}
+      title={`${folderDisplayName(folder)} · 共 ${folder.total} 封`}
       onClick={() => {
         // 在通讯录/统计页点侧栏也要能跳回邮件
         setSelection(sel);
