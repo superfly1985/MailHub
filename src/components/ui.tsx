@@ -141,8 +141,9 @@ export function Toggle({ checked, onChange, label, disabled }: { checked: boolea
     >
       <span
         className={cn(
-          "absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all duration-150",
-          checked ? "left-[1.286rem]" : "left-0.5",
+          // 圆点比轨道小一圈、四周留边，加细描边——顶满轨道的白色大圆不好看
+          "absolute top-[3px] h-3.5 w-3.5 rounded-full bg-white shadow-sm ring-1 ring-black/10 transition-all duration-200 dark:ring-white/10",
+          checked ? "left-[19px]" : "left-[3px]",
         )}
       />
     </button>

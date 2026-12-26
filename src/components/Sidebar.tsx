@@ -271,7 +271,7 @@ export function Sidebar() {
         )}
       </nav>
 
-      <div className="flex items-center justify-center gap-1.5 border-t border-line px-2 py-1.5">
+      <div className="flex items-center justify-center gap-1 border-t border-line px-3 py-2.5">
         {navItem(page === "mail", "邮件", <Inbox className="h-4 w-4" />, () => setPage("mail"))}
         {navItem(page === "contacts", "通讯录", <Users className="h-4 w-4" />, () => setPage("contacts"))}
         {navItem(page === "stats", "统计", <ChartColumn className="h-4 w-4" />, () => setPage("stats"))}

@@ -5,17 +5,19 @@
 /* ---------- 主题色 ---------- */
 :root {
   color-scheme: light;
-  --bg: #f3f4f6;
-  --surface: #ffffff;
-  --surface-2: #eceef1;
+  /* 大面积纯白刺眼：面板一律改成柔和灰白，层级靠 bg < surface < 白色正文卡片区分 */
+  --bg: #f0f2f5;
+  --surface: #f8f9fb;
+  --surface-2: #e9ecf0;
   --fg: #1b1d21;
   --fg-2: #5b616b;
   --fg-3: #949aa4;
-  --line: #e2e4e8;
-  --accent: #2b62d9;
-  --accent-hover: #2355c0;
-  --accent-soft: #e2ebfc;
-  --accent-fg: #1d4cc4;
+  --line: #e2e5e9;
+  /* 蓝加深一档：实蓝按钮上的白字对比更足，不发虚 */
+  --accent: #2456c9;
+  --accent-hover: #1e49b1;
+  --accent-soft: #dfe8fa;
+  --accent-fg: #1b48ba;
   --danger: #d23f31;
   --warning: #b96a00;
   --success: #1a8f3c;

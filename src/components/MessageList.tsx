@@ -223,8 +223,8 @@ function MessageRows() {
     if (query.trim()) {
       return <EmptyState icon={<Search />} title="没有匹配的邮件" hint="换个关键词，或试试 from:张三 is:unread has:attachment 这类写法" />;
     }
-    const s = useUi.getState().selection;
-    const [title, hint] = empty[s.starred ? "starred" : (s.role ?? "")] ?? ["这里还没有邮件", undefined];
+    const s = useUi.getState();
+    const [title, hint] = empty[s.selection.starred || s.filter === "starred" ? "starred" : (s.selection.role ?? "")] ?? ["这里还没有邮件", undefined];
     return <EmptyState icon={<Inbox />} title={title} hint={hint} />;
   }
 

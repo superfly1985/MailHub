@@ -71,6 +71,8 @@ export function useMessages() {
         query: query.trim() || null,
         unread_only: filter === "unread",
         attachments_only: filter === "attachments",
+        // 星标筛选 chip 也要过滤，不然切到"星标"还是全量列表
+        starred_only: filter === "starred",
         limit,
         offset: 0,
         ...(selection.starred

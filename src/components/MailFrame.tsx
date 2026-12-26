@@ -11,7 +11,7 @@ const CID_BASE = "http://mailhub.localhost/cid";
 const REMOTE_IMG = /<img[^>]+src=["'](?:https?:)?\/\//i;
 
 const STYLE = `
-html { font: 14px/1.7 "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif; color: #1b1d21; background: #fff; -webkit-text-size-adjust: 100%; overflow: hidden; }
+html { font: 14px/1.7 "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif; color: #1b1d21; background: #fbfcfd; -webkit-text-size-adjust: 100%; overflow: hidden; }
 /* 正文统一留内边距：裸 HTML（一行一个 <p> 没有自带样式）会贴到卡片边缘，
    纯文本同样受益。!important 防止邮件自带样式把 padding 抹成 0 */
 body { margin: 0; padding: 12px 16px !important; overflow-wrap: anywhere; word-break: break-word; user-select: text; cursor: auto; }

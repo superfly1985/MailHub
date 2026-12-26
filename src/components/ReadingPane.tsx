@@ -140,7 +140,7 @@ export function FullMessage({ d, active }: { d: MessageDetail; active: boolean }
 
       {/* overflow-x-hidden：个别邮件里有超宽的定宽元素，别让它把整个页面顶出横向滚动 */}
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-surface-2/50 px-6 py-4">
-        <div className="mx-auto flex max-w-3xl flex-col overflow-hidden rounded-lg border border-line bg-white text-[#1b1d21] shadow-sm">
+        <div className="mx-auto flex max-w-3xl flex-col overflow-hidden rounded-lg border border-line bg-[#fbfcfd] text-[#1b1d21] shadow-sm">
           <RemoteImages d={d} />
           <MailFrame html={bodyHtml(d)} remote={remoteAllowed(d.id)} />
           {d.attachments.length > 0 && <Attachments d={d} />}
