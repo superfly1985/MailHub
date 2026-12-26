@@ -36,7 +36,6 @@ const ID_ALPHABET: &[u8] = b"23456789abcdefghjkmnpqrstuvwxyz";
 struct Svc {
     db: Mutex<Connection>,
     max_versions: i64,
-    invite_required: bool,
     started: Instant,
     /// 登录连续失败的内存计数：满 10 次锁 10 分钟。重启清零没关系，
     /// nginx 层还有 10r/m 限速兜底
@@ -137,6 +136,17 @@ type ApiResult<T> = Result<T, ApiError>;
 
 // ---------- 数据库 ----------
 
+/// 邀请码开关存 config 表，管理员后台可运行时切换；env 只定首次启动的初始值
+fn get_invite_required(conn: &Connection) -> bool {
+    conn.query_row(
+        "SELECT value FROM config WHERE key = 'invite_required'",
+        [],
+        |r| r.get::<_, String>(0),
+    )
+    .map(|v| v == "1")
+    .unwrap_or(false)
+}
+
 fn open_db(path: &PathBuf) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
     conn.execute_batch(
@@ -148,7 +158,8 @@ fn open_db(path: &PathBuf) -> rusqlite::Result<Connection> {
            status         TEXT NOT NULL DEFAULT 'active',
            created_at     INTEGER NOT NULL,
            last_upload_at INTEGER,
-           uploads        INTEGER NOT NULL DEFAULT 0
+           uploads        INTEGER NOT NULL DEFAULT 0,
+           remark         TEXT NOT NULL DEFAULT ''
          );
          CREATE TABLE IF NOT EXISTS versions(
            account_id  TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -174,8 +185,14 @@ fn open_db(path: &PathBuf) -> rusqlite::Result<Connection> {
            username   TEXT NOT NULL,
            created_at INTEGER NOT NULL,
            expires_at INTEGER NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS config(
+           key   TEXT PRIMARY KEY,
+           value TEXT NOT NULL
          );",
     )?;
+    // 老库没有 remark 列（新库建表时已带）；列已存在时报错，忽略即可
+    conn.execute("ALTER TABLE accounts ADD COLUMN remark TEXT NOT NULL DEFAULT ''", []).ok();
     Ok(conn)
 }
 
@@ -231,7 +248,7 @@ async fn health(State(s): S) -> Json<Value> {
     Json(json!({
         "ok": true,
         "version": env!("CARGO_PKG_VERSION"),
-        "invite_required": s.invite_required,
+        "invite_required": get_invite_required(&conn),
         "accounts": accounts,
         "bytes": bytes,
         "uptime_secs": s.started.elapsed().as_secs(),
@@ -260,7 +277,7 @@ async fn register(State(s): S, body: Bytes) -> ApiResult<Json<Value>> {
                 "备份服务账号已满，暂时不能注册",
             ));
         }
-        if s.invite_required {
+        if get_invite_required(&conn) {
             let code = invite
                 .as_deref()
                 .map(str::trim)
@@ -478,6 +495,9 @@ pub fn set_admin_password(db: &Connection, username: &str, password: &str) -> Re
         rusqlite::params![username, pass_hash, now()],
     )
     .map_err(|e| format!("写入失败: {e}"))?;
+    // 换密码后旧会话全部作废（包括网页端正登录着的）
+    db.execute("DELETE FROM admin_sessions WHERE username = ?1", [username])
+        .map_err(|e| format!("清理会话失败: {e}"))?;
     Ok(())
 }
 
@@ -624,7 +644,7 @@ async fn admin_stats(State(s): S, headers: axum::http::HeaderMap) -> ApiResult<J
         "versions": versions,
         "bytes": bytes,
         "invites_left": invites_left,
-        "invite_required": s.invite_required,
+        "invite_required": get_invite_required(&conn),
         "uptime_secs": s.started.elapsed().as_secs(),
         "server_version": env!("CARGO_PKG_VERSION"),
         "max_versions": s.max_versions,
@@ -636,7 +656,7 @@ async fn admin_accounts(State(s): S, headers: axum::http::HeaderMap) -> ApiResul
     let conn = s.db.lock().unwrap();
     let mut stmt = conn
         .prepare(
-            "SELECT a.id, a.status, a.created_at, a.last_upload_at, a.uploads,
+            "SELECT a.id, a.status, a.created_at, a.last_upload_at, a.uploads, a.remark,
                     COUNT(v.version), COALESCE(SUM(v.size), 0)
              FROM accounts a LEFT JOIN versions v ON v.account_id = a.id
              GROUP BY a.id ORDER BY a.created_at DESC",
@@ -650,8 +670,9 @@ async fn admin_accounts(State(s): S, headers: axum::http::HeaderMap) -> ApiResul
                 "created_at": r.get::<_, i64>(2)?,
                 "last_upload_at": r.get::<_, Option<i64>>(3)?,
                 "uploads": r.get::<_, i64>(4)?,
-                "versions": r.get::<_, i64>(5)?,
-                "bytes": r.get::<_, i64>(6)?,
+                "remark": r.get::<_, String>(5)?,
+                "versions": r.get::<_, i64>(6)?,
+                "bytes": r.get::<_, i64>(7)?,
             }))
         })
         .map_err(db_err)?
@@ -737,6 +758,138 @@ async fn admin_invites(
 
 fn db_err(e: rusqlite::Error) -> ApiError {
     ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "db", format!("数据库错误: {e}"))
+}
+
+/// POST /admin/api/config：运行时开关邀请码。关掉即宽松注册，知道地址就能开账号
+/// （nginx 限速 + MAX_ACCOUNTS 上限兜底）；滥用时后台一键关回。
+async fn admin_config(State(s): S, headers: axum::http::HeaderMap, body: Bytes) -> ApiResult<Json<Value>> {
+    require_admin(&s, &headers)?;
+    let on = parse_json(&body)?["invite_required"]
+        .as_bool()
+        .ok_or_else(|| ApiError::config("invite_required 必须是布尔值"))?;
+    let conn = s.db.lock().unwrap();
+    conn.execute(
+        "INSERT INTO config(key, value) VALUES ('invite_required', ?1)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [if on { "1" } else { "0" }],
+    )
+    .map_err(db_err)?;
+    tracing::info!(target: "mailhub_backupd", invite_required = on, "admin toggled invite");
+    Ok(Json(json!({ "ok": true, "invite_required": on })))
+}
+
+/// GET /admin/api/accounts/{id}：档案。只有元数据和版本清单，密文不在这里出
+async fn admin_account_detail(
+    State(s): S,
+    headers: axum::http::HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> ApiResult<Json<Value>> {
+    require_admin(&s, &headers)?;
+    let conn = s.db.lock().unwrap();
+    let row: (String, i64, Option<i64>, i64, String) = conn
+        .query_row(
+            "SELECT status, created_at, last_upload_at, uploads, remark FROM accounts WHERE id = ?1",
+            [&id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .map_err(|_| ApiError::gone("没有这个账号"))?;
+    let mut stmt = conn
+        .prepare("SELECT version, size, uploaded_at FROM versions WHERE account_id = ?1 ORDER BY version DESC")
+        .map_err(db_err)?;
+    let versions: Vec<Value> = stmt
+        .query_map([&id], |r| {
+            Ok(json!({
+                "version": r.get::<_, i64>(0)?,
+                "size": r.get::<_, i64>(1)?,
+                "uploaded_at": r.get::<_, i64>(2)?,
+            }))
+        })
+        .map_err(db_err)?
+        .filter_map(Result::ok)
+        .collect();
+    Ok(Json(json!({
+        "id": id,
+        "status": row.0,
+        "created_at": row.1,
+        "last_upload_at": row.2,
+        "uploads": row.3,
+        "remark": row.4,
+        "versions": versions,
+    })))
+}
+
+/// POST /admin/api/accounts/{id}/remark：给档案写备注（比如用户邮箱 + 设备名）
+async fn admin_account_remark(
+    State(s): S,
+    headers: axum::http::HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    require_admin(&s, &headers)?;
+    let remark = parse_json(&body)?["remark"].as_str().unwrap_or("").trim().to_string();
+    if remark.len() > 100 {
+        return Err(ApiError::config("备注最长 100 字符"));
+    }
+    let conn = s.db.lock().unwrap();
+    let n = conn
+        .execute("UPDATE accounts SET remark = ?2 WHERE id = ?1", rusqlite::params![id, remark])
+        .map_err(db_err)?;
+    if n == 0 {
+        return Err(ApiError::gone("没有这个账号"));
+    }
+    Ok(Json(json!({ "ok": true, "remark": remark })))
+}
+
+/// POST /admin/api/accounts/{id}/reset：找回流程。换新恢复密钥 + 清空云端版本。
+/// 旧密文没有备份密码本来也解不开，清掉省空间；用户拿新密钥在客户端重新绑定、设新密码。
+async fn admin_account_reset(
+    State(s): S,
+    headers: axum::http::HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> ApiResult<Json<Value>> {
+    require_admin(&s, &headers)?;
+    let key = random_key();
+    let conn = s.db.lock().unwrap();
+    let n = conn
+        .execute(
+            "UPDATE accounts SET key_hash = ?2, status = 'active', last_upload_at = NULL, uploads = 0 WHERE id = ?1",
+            rusqlite::params![id, sha256_hex(&key)],
+        )
+        .map_err(db_err)?;
+    if n == 0 {
+        return Err(ApiError::gone("没有这个账号"));
+    }
+    conn.execute("DELETE FROM versions WHERE account_id = ?1", [&id]).map_err(db_err)?;
+    tracing::info!(target: "mailhub_backupd", account = %id, "admin reset credentials");
+    Ok(Json(json!({ "ok": true, "recovery_key": key })))
+}
+
+/// GET /admin/api/accounts/{id}/versions/{version}：下载密文快照（version=latest 取最新）。
+/// 管理员拿到的同样是密文，只有用户的备份密码能解开——恢复还是要用户在客户端做。
+async fn admin_version_download(
+    State(s): S,
+    headers: axum::http::HeaderMap,
+    axum::extract::Path((id, version)): axum::extract::Path<(String, String)>,
+) -> ApiResult<Response> {
+    require_admin(&s, &headers)?;
+    let conn = s.db.lock().unwrap();
+    let (ver, blob): (i64, Vec<u8>) = if version == "latest" {
+        conn.query_row(
+            "SELECT version, blob FROM versions WHERE account_id = ?1 ORDER BY version DESC LIMIT 1",
+            [&id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|_| ApiError::gone("这个账号还没有云端版本"))?
+    } else {
+        let v: i64 = version.parse().map_err(|_| ApiError::config("版本号不合法"))?;
+        conn.query_row(
+            "SELECT version, blob FROM versions WHERE account_id = ?1 AND version = ?2",
+            rusqlite::params![id, v],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|_| ApiError::gone("没有这个版本"))?
+    };
+    Ok(blob_response(ver, blob))
 }
 
 /// 页面是静态壳，数据全部走 /admin/api/*；不引外部资源，管理员页面也要能离线打开
@@ -826,16 +979,27 @@ td.id { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
 .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; }
 .badge.ok { background: #e8f5ee; color: #157347; }
 .badge.off { background: #f0f1f3; color: #646a73; }
-.rowbtn { padding: 4px 10px; margin-right: 6px; background: #fff; border: 1px solid #c9cdd4; border-radius: 6px; font-size: 12px; cursor: pointer; color: #41464f; }
+.rowbtn { padding: 4px 10px; margin-right: 6px; background: #fff; border: 1px solid #c9cdd4; border-radius: 6px; font-size: 12px; cursor: pointer; color: #41464f; text-decoration: none; display: inline-block; }
 .rowbtn:hover { border-color: #2563eb; color: #2563eb; }
 .rowbtn.danger:hover { border-color: #d92d20; color: #d92d20; }
+.rowbtn.warn:hover { border-color: #b54708; color: #b54708; }
 .invline { font-family: ui-monospace, Consolas, monospace; padding: 6px 10px; background: #f4f5f7; border-radius: 6px; display: inline-block; margin: 4px 6px 0 0; font-size: 13px; }
 .hint { color: #646a73; font-size: 12px; margin-top: 10px; }
-.genbar { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
+.genbar { display: flex; align-items: center; gap: 10px; margin: 10px 0; flex-wrap: wrap; }
 .genbar select, .genbar button { padding: 6px 12px; border-radius: 8px; border: 1px solid #c9cdd4; font-size: 13px; }
 .genbar button { background: #2563eb; color: #fff; border: 0; cursor: pointer; }
 .genbar button:hover { background: #1d4ed8; }
+.genbar button.toggle { background: #fff; color: #41464f; border: 1px solid #c9cdd4; }
+.genbar button.toggle:hover { border-color: #2563eb; color: #2563eb; }
 .empty { color: #646a73; padding: 12px 0; }
+.kv { display: grid; grid-template-columns: 130px 1fr; gap: 6px 12px; font-size: 13px; margin-bottom: 14px; }
+.kv .k { color: #646a73; }
+.remarkbar { display: flex; gap: 8px; margin: 12px 0; }
+.remarkbar input { flex: 1; max-width: 360px; padding: 7px 10px; border: 1px solid #c9cdd4; border-radius: 8px; font-size: 13px; }
+.remarkbar button { padding: 7px 14px; background: #2563eb; color: #fff; border: 0; border-radius: 8px; cursor: pointer; font-size: 13px; }
+.keybox { background: #fffbe6; border: 1px solid #f5c33b; border-radius: 10px; padding: 16px 18px; margin-bottom: 20px; }
+.keybox .code { font-family: ui-monospace, Consolas, monospace; font-size: 16px; padding: 8px 12px; background: #fff; border: 1px dashed #f5c33b; border-radius: 8px; display: inline-block; margin: 8px 0; user-select: all; }
+.warn { color: #b54708; font-size: 13px; margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -846,18 +1010,27 @@ td.id { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
 <button id="out">退出登录</button>
 </header>
 <main>
+<div class="keybox" id="resetBox" hidden>
+<b>重置完成 — 新恢复密钥（只显示这一次）</b>
+<div class="code" id="resetKey"></div>
+<p class="hint">让用户在 MailHub 客户端「在线备份 → 登录已有备份」里填这个恢复密钥，然后设置新的备份密码；设好后客户端会立刻上传第一份新快照。</p>
+</div>
 <section class="cards" id="stats"></section>
 <section>
 <h2>备份账号</h2>
 <table>
-<thead><tr><th>备份 ID</th><th>状态</th><th>创建时间</th><th>上次上传</th><th>上传次数</th><th>云端版本</th><th>占用</th><th>操作</th></tr></thead>
+<thead><tr><th>备份 ID</th><th>备注</th><th>状态</th><th>创建时间</th><th>上次上传</th><th>上传次数</th><th>云端版本</th><th>占用</th><th>操作</th></tr></thead>
 <tbody id="acc"></tbody>
 </table>
 <p class="empty" id="accEmpty" hidden>还没有备份账号。</p>
+<div id="detail"></div>
 </section>
 <section>
-<h2>邀请码</h2>
-<p>新账号注册 <b id="ir"></b>；未使用的邀请码在服务器保留，被使用后自动从列表消失。</p>
+<h2>邀请码与注册</h2>
+<div class="genbar">
+<button class="toggle" id="toggle"></button>
+<span>当前：<b id="ir"></b></span>
+</div>
 <div class="genbar">
 生成
 <select id="n"><option value="1">1 个</option><option value="5">5 个</option><option value="10">10 个</option></select>
@@ -865,12 +1038,14 @@ td.id { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
 </div>
 <div id="fresh"></div>
 <div id="codes"></div>
+<p class="hint">关掉邀请码即宽松注册：知道服务地址的任何人都能开账号（有总量和限速兜底）。发现滥用可随时在这里关回。</p>
 </section>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
 const fB = (n) => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : (n / 1048576).toFixed(1) + " MB";
 const fT = (t) => t ? new Date(t * 1000).toLocaleString("zh-CN", { hour12: false }) : "从未上传";
+let inviteRequired = null;
 async function api(url, opt) {
   const r = await fetch(url, opt);
   if (r.status === 401) { location.reload(); return; }
@@ -890,9 +1065,9 @@ function cell(text, cls) {
   if (cls) td.className = cls;
   return td;
 }
-function rowBtn(text, danger, fn) {
+function rowBtn(text, cls, fn) {
   const b = document.createElement("button");
-  b.className = "rowbtn" + (danger ? " danger" : "");
+  b.className = "rowbtn" + (cls ? " " + cls : "");
   b.textContent = text;
   b.addEventListener("click", fn);
   return b;
@@ -900,7 +1075,12 @@ function rowBtn(text, danger, fn) {
 async function loadStats() {
   const d = await api("/admin/api/stats");
   $("who").textContent = "管理员：" + d.username;
-  $("ir").textContent = d.invite_required ? "必须使用邀请码" : "暂不需要邀请码";
+  inviteRequired = d.invite_required;
+  const t = $("toggle");
+  t.textContent = d.invite_required ? "关闭邀请码（改为宽松注册）" : "开启邀请码";
+  $("ir").textContent = d.invite_required
+    ? "注册必须使用邀请码"
+    : "宽松注册，无需邀请码";
   const items = [
     ["备份账号", d.accounts],
     ["云端快照", d.versions],
@@ -926,6 +1106,7 @@ async function loadAccounts() {
     const tr = document.createElement("tr");
     tr.append(
       cell(a.id, "id"),
+      cell(a.remark || ""),
       (() => { const td = document.createElement("td"); td.append(badge(a.status)); return td; })(),
       cell(fT(a.created_at)),
       cell(fT(a.last_upload_at)),
@@ -934,7 +1115,9 @@ async function loadAccounts() {
       cell(fB(a.bytes)),
     );
     const ops = document.createElement("td");
-    ops.append(rowBtn(a.status === "active" ? "停用" : "启用", false, async () => {
+    ops.append(rowBtn("档案", "", () => showDetail(a.id)));
+    ops.append(rowBtn("重置", "warn", () => resetAccount(a.id)));
+    ops.append(rowBtn(a.status === "active" ? "停用" : "启用", "", async () => {
       await api("/admin/api/accounts/" + a.id + "/status", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -942,14 +1125,100 @@ async function loadAccounts() {
       });
       loadAccounts(); loadStats();
     }));
-    ops.append(rowBtn("删除", true, async () => {
+    ops.append(rowBtn("删除", "danger", async () => {
       if (!confirm("删除后账号 " + a.id + " 的全部密文立即清除且无法恢复，确定吗？")) return;
       await api("/admin/api/accounts/" + a.id, { method: "DELETE" });
+      $("detail").replaceChildren();
       loadAccounts(); loadStats();
     }));
-    tr.append(ops);
     return tr;
   }));
+}
+async function showDetail(id) {
+  const d = await api("/admin/api/accounts/" + id);
+  const box = $("detail");
+  box.replaceChildren();
+  const sec = document.createElement("section");
+  const h = document.createElement("h2");
+  h.textContent = "档案 " + d.id;
+  sec.append(h);
+  const kv = document.createElement("div");
+  kv.className = "kv";
+  const rows = [
+    ["状态", d.status === "active" ? "正常" : "已停用"],
+    ["备注", d.remark || "（未填写）"],
+    ["创建时间", fT(d.created_at)],
+    ["上次上传", fT(d.last_upload_at)],
+    ["累计上传", d.uploads + " 次"],
+    ["云端版本数", d.versions.length],
+  ];
+  for (const [k, v] of rows) {
+    const kk = document.createElement("div"); kk.className = "k"; kk.textContent = k;
+    const vv = document.createElement("div"); vv.textContent = v;
+    kv.append(kk, vv);
+  }
+  sec.append(kv);
+  const bar = document.createElement("div");
+  bar.className = "remarkbar";
+  const inp = document.createElement("input");
+  inp.placeholder = "备注：用户邮箱、设备名等（最长 100 字）";
+  inp.maxLength = 100;
+  inp.value = d.remark || "";
+  const save = document.createElement("button");
+  save.textContent = "保存备注";
+  save.addEventListener("click", async () => {
+    await api("/admin/api/accounts/" + id + "/remark", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ remark: inp.value }),
+    });
+    loadAccounts(); showDetail(id);
+  });
+  bar.append(inp, save);
+  sec.append(bar);
+  const table = document.createElement("table");
+  const thead = document.createElement("thead");
+  thead.innerHTML = "<tr><th>版本</th><th>大小</th><th>上传时间</th><th>下载密文</th></tr>";
+  table.append(thead);
+  const tbody = document.createElement("tbody");
+  d.versions.forEach((v, i) => {
+    const tr = document.createElement("tr");
+    tr.append(
+      cell(i === 0 ? v.version + "（最新）" : v.version),
+      cell(fB(v.size)),
+      cell(fT(v.uploaded_at)),
+    );
+    const td = document.createElement("td");
+    const a = document.createElement("a");
+    a.className = "rowbtn";
+    a.href = "/admin/api/accounts/" + id + "/versions/" + v.version;
+    a.textContent = "下载";
+    td.append(a);
+    tr.append(td);
+    tbody.append(tr);
+  });
+  if (!d.versions.length) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 4; td.className = "empty"; td.textContent = "这个账号还没有云端版本。";
+    tr.append(td); tbody.append(tr);
+  }
+  table.append(tbody);
+  sec.append(table);
+  const close = document.createElement("p");
+  close.className = "hint";
+  close.textContent = "下载的是加密快照：只有用户的备份密码能解开。帮用户恢复时把文件交给对方，在客户端导入或解密。";
+  sec.append(close);
+  box.append(sec);
+  sec.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+async function resetAccount(id) {
+  if (!confirm("重置 " + id + "：生成新恢复密钥并清空云端全部版本。\n旧密文没有备份密码无法解密（用户连密码都丢了，留着也是死数据）；重置后用户用新密钥重新绑定、设置新密码。确定吗？")) return;
+  const d = await api("/admin/api/accounts/" + id + "/reset", { method: "POST" });
+  $("resetKey").textContent = d.recovery_key;
+  $("resetBox").hidden = false;
+  $("resetBox").scrollIntoView({ behavior: "smooth" });
+  loadAccounts(); loadStats();
 }
 async function loadInvites() {
   const d = await api("/admin/api/invites");
@@ -981,6 +1250,15 @@ $("gen").addEventListener("click", async () => {
   }));
   loadInvites(); loadStats();
 });
+$("toggle").addEventListener("click", async () => {
+  const d = await api("/admin/api/config", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ invite_required: !inviteRequired }),
+  });
+  inviteRequired = d.invite_required;
+  loadStats(); loadInvites();
+});
 $("out").addEventListener("click", async () => {
   await fetch("/admin/api/logout", { method: "POST" });
   location.reload();
@@ -1006,9 +1284,13 @@ fn router(svc: Arc<Svc>) -> Router {
         .route("/admin/api/login", post(admin_login))
         .route("/admin/api/logout", post(admin_logout))
         .route("/admin/api/stats", get(admin_stats))
+        .route("/admin/api/config", post(admin_config))
         .route("/admin/api/accounts", get(admin_accounts))
+        .route("/admin/api/accounts/{id}", get(admin_account_detail).delete(admin_account_delete))
         .route("/admin/api/accounts/{id}/status", post(admin_account_status))
-        .route("/admin/api/accounts/{id}", delete(admin_account_delete))
+        .route("/admin/api/accounts/{id}/remark", post(admin_account_remark))
+        .route("/admin/api/accounts/{id}/reset", post(admin_account_reset))
+        .route("/admin/api/accounts/{id}/versions/{version}", get(admin_version_download))
         .route("/admin/api/invites", post(admin_invites).get(admin_invites))
         .layer(DefaultBodyLimit::max(MAX_BLOB + 4096))
         .with_state(svc)
@@ -1033,15 +1315,17 @@ fn admin_cmd(db: &Connection, cmd: &str, arg: Option<&str>) -> i32 {
         }
         ("list", _) => {
             let mut stmt = db
-                .prepare("SELECT id, status, created_at, last_upload_at, uploads FROM accounts ORDER BY created_at")
+                .prepare("SELECT id, status, created_at, last_upload_at, uploads, remark FROM accounts ORDER BY created_at")
                 .unwrap();
-            let rows: Vec<(String, String, i64, Option<i64>, i64)> = stmt
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+            let rows: Vec<(String, String, i64, Option<i64>, i64, String)> = stmt
+                .query_map([], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+                })
                 .unwrap()
                 .filter_map(Result::ok)
                 .collect();
-            for (id, status, created, last, uploads) in rows {
-                println!("{id}\t{status}\t创建于 {created}\t上次上传 {last:?}\t共 {uploads} 次");
+            for (id, status, created, last, uploads, remark) in rows {
+                println!("{id}\t{status}\t创建于 {created}\t上次上传 {last:?}\t共 {uploads} 次\t备注 {remark}");
             }
             0
         }
@@ -1118,6 +1402,14 @@ fn main() {
         std::process::exit(admin_cmd(&db, name, arg));
     }
 
+    // 首次启动用 env 定初始开关，之后都以后台切换为准
+    let env_invite = std::env::var("MAILHUB_BACKUP_INVITE_REQUIRED").is_ok_and(|v| v == "1");
+    db.execute(
+        "INSERT OR IGNORE INTO config(key, value) VALUES ('invite_required', ?1)",
+        [if env_invite { "1" } else { "0" }],
+    )
+    .ok();
+
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .with_ansi(false)
@@ -1128,7 +1420,6 @@ fn main() {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(5),
-        invite_required: std::env::var("MAILHUB_BACKUP_INVITE_REQUIRED").is_ok_and(|v| v == "1"),
         started: Instant::now(),
         db: Mutex::new(db),
         login_fails: Mutex::new(HashMap::new()),
@@ -1154,6 +1445,11 @@ mod tests {
     fn svc(invite_required: bool, invites: &[&str]) -> (Arc<Svc>, tempfile::TempDir) {
         let tmp = tempfile::tempdir().unwrap();
         let db = open_db(&tmp.path().join("backup.db")).unwrap();
+        db.execute(
+            "INSERT INTO config(key, value) VALUES ('invite_required', ?1)",
+            [if invite_required { "1" } else { "0" }],
+        )
+        .unwrap();
         for code in invites {
             db.execute("INSERT INTO invites(code, created_at) VALUES (?1, 1)", [code]).unwrap();
         }
@@ -1161,7 +1457,6 @@ mod tests {
             Arc::new(Svc {
                 db: Mutex::new(db),
                 max_versions: 3,
-                invite_required,
                 started: Instant::now(),
                 login_fails: Mutex::new(HashMap::new()),
             }),
@@ -1444,6 +1739,100 @@ mod tests {
         }
         let resp = attempt(&app, "correct-horse-9").await;
         assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[tokio::test]
+    async fn admin_ops_reset_toggle_detail() {
+        let (svc, _tmp) = svc(false, &[]);
+        {
+            let conn = svc.db.lock().unwrap();
+            set_admin_password(&conn, "superfly01", "correct-horse-9").unwrap();
+        }
+        let app = router(Arc::clone(&svc));
+        let cookie_h = |token: &str| vec![(header::COOKIE, format!("{ADMIN_COOKIE}={token}").parse().unwrap())];
+
+        // 宽松注册：不带邀请码直接成功
+        let (id, key) = register_account(&app).await;
+        let client_auth = vec![auth_header(&id, &key)];
+        let blob1 = [MAGIC.as_slice(), b"cipher-1".as_slice()].concat();
+        let resp = call(app.clone(), "PUT", "/v1/backup?base=0", client_auth.clone(), Some(blob1.clone())).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let creds = json!({"username": "superfly01", "password": "correct-horse-9"}).to_string().into_bytes();
+        let resp = call(app.clone(), "POST", "/admin/api/login", vec![], Some(creds)).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let cookie = resp.headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().to_string();
+        let token: String = cookie.split(';').next().unwrap()[ADMIN_COOKIE.len() + 1..].into();
+        let auth = cookie_h(&token);
+        async fn admin_post(
+            app: &Router,
+            auth: &[(header::HeaderName, axum::http::HeaderValue)],
+            path: &str,
+            body: Value,
+        ) -> Response {
+            call(app.clone(), "POST", path, auth.to_vec(), Some(body.to_string().into_bytes())).await
+        }
+
+        // 备注 + 档案：能看到 remark 和版本清单
+        let resp = admin_post(&app, &auth, &format!("/admin/api/accounts/{id}/remark"), json!({"remark": "superfly01@foxmail.com 主力机"})).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let resp = call(app.clone(), "GET", &format!("/admin/api/accounts/{id}"), auth.clone(), None).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(body["remark"], json!("superfly01@foxmail.com 主力机"));
+        assert_eq!(body["versions"].as_array().unwrap().len(), 1);
+        assert_eq!(body["versions"][0]["version"], json!(1));
+
+        // 下载密文：latest 和指定版本都是原样密文
+        for v in ["latest", "1"] {
+            let resp = call(app.clone(), "GET", &format!("/admin/api/accounts/{id}/versions/{v}"), auth.clone(), None).await;
+            assert_eq!(resp.status(), StatusCode::OK);
+            let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+            assert_eq!(&body[..], &blob1[..]);
+        }
+
+        // 重置：旧恢复密钥作废，新密钥可用，云端版本清空
+        let resp = admin_post(&app, &auth, &format!("/admin/api/accounts/{id}/reset"), json!({})).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+        let new_key = body["recovery_key"].as_str().unwrap().to_string();
+        let resp = call(app.clone(), "GET", "/v1/me", client_auth.clone(), None).await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        let resp = call(app.clone(), "GET", "/v1/me", vec![auth_header(&id, &new_key)], None).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(body["versions"], json!(0));
+        assert_eq!(body["latest_version"], json!(0));
+
+        // 运行时开关：打开后注册要邀请码，再关掉恢复宽松
+        let resp = admin_post(&app, &auth, "/admin/api/config", json!({"invite_required": true})).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let resp = call(app.clone(), "POST", "/v1/register", vec![], None).await;
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let resp = admin_post(&app, &auth, "/admin/api/invites", json!({"count": 1})).await;
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+        let code = body["codes"][0].as_str().unwrap().to_string();
+        let resp = call(
+            app.clone(),
+            "POST",
+            "/v1/register",
+            vec![],
+            Some(json!({ "invite": code }).to_string().into_bytes()),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let resp = admin_post(&app, &auth, "/admin/api/config", json!({"invite_required": false})).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let resp = call(app.clone(), "POST", "/v1/register", vec![], None).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // 换管理员密码后旧会话作废
+        {
+            let conn = svc.db.lock().unwrap();
+            set_admin_password(&conn, "superfly01", "another-pass-2").unwrap();
+        }
+        let resp = call(app.clone(), "GET", "/admin/api/stats", auth.clone(), None).await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
     }
 
     #[test]

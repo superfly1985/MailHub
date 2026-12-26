@@ -24,7 +24,7 @@ cargo run -p mailhub-core --example provider_smoke # 不登录，验证到各家
   - `db/`：SQLite + FTS5 全文索引。
   - `http/`：本地 HTTP 接口（axum）。`router()` 是唯一路由表。
 - `crates/mailhub-mcp`：stdio MCP 服务。自己不碰邮件，全部通过本机回环地址调主程序的 HTTP 接口；主程序没开就拉起来。
-- `crates/mailhub-backupd`：在线备份服务端（零知识：只存密文和恢复密钥哈希）。只听 127.0.0.1，TLS/限流交给 nginx；管理走 SSH 子命令（`admin-stats/list/...`，**以服务用户跑**：`sudo -u mailhub-backup ...`，root 直接跑会把 DB 文件属主改坏）或 `/admin` 网页后台（管理员账号在 admins 表，`admin-passwd <用户名>` 设密码、密码从 stdin 读；会话 12 小时，连错 10 次锁 10 分钟）。客户端实现在 `service/online.rs`。
+- `crates/mailhub-backupd`：在线备份服务端（零知识：只存密文和恢复密钥哈希）。只听 127.0.0.1，TLS/限流交给 nginx；管理走 SSH 子命令（`admin-stats/list/...`，**以服务用户跑**：`sudo -u mailhub-backup ...`，root 直接跑会把 DB 文件属主改坏）或 `/admin` 网页后台（管理员账号在 admins 表，`admin-passwd <用户名>` 设密码、密码从 stdin 读；会话 12 小时，连错 10 次锁 10 分钟，改密码会吊销旧会话）。邀请码开关在 config 表、后台可运行时切换（关=宽松注册，env 只定首次初始值）；「重置」= 换恢复密钥 + 清空云端版本（找回流程，旧密文没有密码解不开）；管理员可下载密文快照和写档案备注，解密始终靠用户的备份密码。客户端实现在 `service/online.rs`。
 - `src-tauri`：窗口、托盘、通知、开机自启。界面通过 `api` 命令在进程内调同一个 `router()`。
 - `src`：React 界面。`lib/api.ts` 是所有接口调用的唯一出口。
 
