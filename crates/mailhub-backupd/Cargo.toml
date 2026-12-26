@@ -1,6 +1,6 @@
 [package]
 name = "mailhub-backupd"
-description = "MailHub 在线备份服务端：零知识密文存储，管理走 SSH 命令行，没有网页"
+description = "MailHub 在线备份服务端：零知识密文存储，管理走 SSH 命令行或 /admin 网页后台"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -16,6 +16,7 @@ tokio = { workspace = true }
 axum = { version = "0.8.9", default-features = false, features = ["json", "tokio", "http1"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 sha2 = "0.10"
+bcrypt = "0.16"
 rand = "0.8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

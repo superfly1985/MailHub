@@ -66,7 +66,7 @@ MailHub 没开也没关系，助手第一次调用时会把它拉起来（后台
 ```
 crates/mailhub-core    核心库：IMAP/SMTP、同步引擎、SQLite + 全文索引、本地 HTTP 接口
 crates/mailhub-mcp     MCP 服务（stdio），桥接到正在运行的 MailHub
-crates/mailhub-backupd 在线备份服务端（零知识密文存储，管理走 SSH 命令行）
+crates/mailhub-backupd 在线备份服务端（零知识密文存储，管理走 SSH 命令行或 /admin 网页后台）
 src-tauri              桌面壳：窗口、托盘、通知、开机自启
 src                    界面（React + Tailwind）
 scripts/mcp-sidecar.mjs 开发 / 打包前把 mailhub-mcp 编出来
