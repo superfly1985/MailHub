@@ -45,6 +45,16 @@
         "languages": ["SimpChinese"],
         "displayLanguageSelector": false
       }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDBFNjUwNkJCQ0FGNDYxNTQKUldSVVlmVEt1d1psRGp4NDQ0TXJ4cVc4TjVJTDNnMmJLV1JOeE4vaVpXU0RIeU9JZFBzMjlpa3EK",
+      "endpoints": [
+        "https://mailhub-backup.meta-qa.cn/downloads/latest.json",
+        "https://github.com/superfly1985/MailHub/releases/latest/download/latest.json"
+      ]
     }
   }
 }

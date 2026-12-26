@@ -43,6 +43,8 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--silent"]),
         ))
+        // 自动更新：更新源优先自家服务器，失败落 GitHub Releases（顺序在 tauri.conf.json 的 endpoints）
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .register_uri_scheme_protocol(protocol::SCHEME, protocol::handle)
         .invoke_handler(tauri::generate_handler![
             commands::api,

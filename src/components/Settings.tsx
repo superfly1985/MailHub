@@ -2,6 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
+import { check, type Update } from "@tauri-apps/plugin-updater";
 import { Archive, ArchiveRestore, CloudDownload, CloudOff, FolderInput, FolderPlus, KeyRound, LogIn, LogOut, Pencil, Plus, RefreshCw, Settings, ShieldCheck, Trash, Trash2, TriangleAlert, UserPlus, Users } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -146,6 +147,8 @@ function GeneralTab() {
 
       <DataInfo />
 
+      <UpdateSection />
+
       <BackupSection />
 
       <CloudAccountSection />
@@ -219,6 +222,143 @@ function DataInfo() {
         <div className="text-xs text-fg-3">MailHub 版本 {info?.version}</div>
       </div>
       {picked && <MigrateModal dir={picked} sizeBytes={storage?.size_bytes ?? 0} onClose={() => setPicked(null)} />}
+    </Section>
+  );
+}
+
+// ---------- 更新 ----------
+
+type UpdateState =
+  | { kind: "idle" }
+  | { kind: "checking" }
+  | { kind: "latest" }
+  | { kind: "error"; message: string }
+  | { kind: "available"; update: Update; total: number | null }
+  | { kind: "downloading"; got: number; total: number | null }
+  | { kind: "installed" };
+
+function fmtMB(n: number): string {
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function UpdateSection() {
+  const [state, setState] = useState<UpdateState>({ kind: "idle" });
+  const pushToast = useUi((s) => s.pushToast);
+
+  const runCheck = async () => {
+    setState({ kind: "checking" });
+    try {
+      const found = await check();
+      if (!found) setState({ kind: "latest" });
+      else setState({ kind: "available", update: found, total: null });
+    } catch (e) {
+      setState({ kind: "error", message: e instanceof Error ? e.message : String(e) });
+    }
+  };
+
+  const install = async (update: Update) => {
+    setState({ kind: "downloading", got: 0, total: null });
+    try {
+      await update.downloadAndInstall((event) => {
+        switch (event.event) {
+          case "Started":
+            setState({ kind: "downloading", got: 0, total: event.data.contentLength ?? null });
+            break;
+          case "Progress":
+            // setState 的函数形态：同一个事件风暴里拿到的 got 永远是最新值
+            setState((s) =>
+              s.kind === "downloading" ? { kind: "downloading", got: s.got + event.data.chunkLength, total: s.total } : s,
+            );
+            break;
+          case "Finished":
+            break;
+        }
+      });
+      setState({ kind: "installed" });
+    } catch (e) {
+      setState({ kind: "error", message: e instanceof Error ? e.message : String(e) });
+    }
+  };
+
+  const restart = () => {
+    void system.restart().catch((e) => {
+      pushToast({ kind: "error", text: "重启失败，请手动重启" });
+      toastError(e);
+    });
+  };
+
+  return (
+    <Section title="更新">
+      <div className="space-y-3 text-[0.929rem]">
+        {state.kind === "idle" && (
+          <div className="flex items-center gap-3">
+            <Button size="sm" onClick={() => void runCheck()}>
+              <RefreshCw className="h-3.5 w-3.5" />
+              检查更新
+            </Button>
+            <span className="text-xs text-fg-3">不自动下载，检查到新版本后由你决定是否安装</span>
+          </div>
+        )}
+        {state.kind === "checking" && (
+          <div className="flex items-center gap-3 text-fg-2">
+            <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+            正在检查更新…
+          </div>
+        )}
+        {state.kind === "latest" && (
+          <div className="flex items-center gap-3">
+            <span className="text-fg-2">已是最新版本</span>
+            <Button size="sm" variant="ghost" onClick={() => setState({ kind: "idle" })}>
+              再查一次
+            </Button>
+          </div>
+        )}
+        {state.kind === "error" && (
+          <div className="space-y-2">
+            <div className="text-danger">检查失败：{state.message}</div>
+            <Button size="sm" onClick={() => void runCheck()}>
+              重试
+            </Button>
+          </div>
+        )}
+        {state.kind === "available" && (
+          <div className="space-y-2">
+            <div className="text-fg-2">
+              新版本 <span className="font-medium text-fg">{state.update.version}</span>
+              {state.total != null && <span className="ml-2 text-xs text-fg-3">{fmtMB(state.total)}</span>}
+            </div>
+            {state.update.body && (
+              <div className="max-h-32 whitespace-pre-wrap overflow-y-auto rounded-md bg-surface-2 px-3 py-2 text-xs leading-relaxed text-fg-3">
+                {state.update.body}
+              </div>
+            )}
+            <div className="flex items-center gap-3">
+              <Button size="sm" variant="primary" onClick={() => void install(state.update)}>
+                <CloudDownload className="h-3.5 w-3.5" />
+                下载并安装
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setState({ kind: "idle" })}>
+                暂不更新
+              </Button>
+            </div>
+          </div>
+        )}
+        {state.kind === "downloading" && (
+          <div className="text-fg-2">
+            正在下载安装… {fmtMB(state.got)}
+            {state.total != null && ` / ${fmtMB(state.total)}`}
+            <span className="ml-2 text-xs text-fg-3">装好后会提示重启</span>
+          </div>
+        )}
+        {state.kind === "installed" && (
+          <div className="flex items-center gap-3">
+            <span className="text-fg-2">安装完成，重启后生效</span>
+            <Button size="sm" variant="primary" onClick={restart}>
+              立即重启
+            </Button>
+          </div>
+        )}
+      </div>
     </Section>
   );
 }

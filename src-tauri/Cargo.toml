@@ -25,6 +25,10 @@ tauri-plugin-window-state = "2"
 tauri-plugin-notification = "2"
 # 开机自启；启动参数带 --silent，自启时不弹窗口，安静地待在托盘里
 tauri-plugin-autostart = "2"
+# 自动更新：更新源在自家服务器（主）+ GitHub Releases（兜底），更新包带签名
+# 见设置页「通用 → 更新」；发版用 scripts/publish-update.mjs，签名密钥在本机 .apikey/tauri-signing.env
+# tauri-plugin-process 不需要：lib.rs 里已有 restart_app 命令负责更新后重启
+tauri-plugin-updater = "2"
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
