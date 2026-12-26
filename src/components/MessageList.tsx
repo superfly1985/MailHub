@@ -47,7 +47,8 @@ const FILTERS: { key: QuickFilter; label: string }[] = [
 export function MessageList() {
   const selection = useUi((s) => s.selection);
   return (
-    <section className="flex min-w-0 flex-1 flex-col border-r border-line bg-surface">
+    // min-h-0 不能省：否则 section 的自动最小高度会撑到列表全部内容，容器失去溢出，滚轮滚不动
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col border-r border-line bg-surface">
       <ListHeader />
       {selection.drafts ? <DraftList /> : <MessageRows />}
     </section>

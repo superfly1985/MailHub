@@ -22,7 +22,8 @@ export function Stats() {
   const d = stats.data;
 
   return (
-    <section className="flex min-w-0 flex-1 flex-col bg-surface">
+    // min-h-0 不能省：缺了它 section 会被内容撑开，统计区失去溢出、滚轮滚不动
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-surface">
       <div className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-4">
         <h1 className="text-[1.071rem] font-semibold">统计</h1>
         <div className="flex rounded-md bg-surface-2 p-0.5">
