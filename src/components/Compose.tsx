@@ -1,0 +1,400 @@
+// 写信窗口：收件人联想、轻量富文本工具栏、附件（选择或拖拽）、自动存草稿、Ctrl+Enter 发送。
+
+import { useQueryClient } from "@tanstack/react-query";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import {
+  Bold,
+  File as FileIcon,
+  Italic,
+  Link,
+  List,
+  ListOrdered,
+  Paperclip,
+  RemoveFormatting,
+  Strikethrough,
+  Underline,
+  X,
+} from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+
+import { AddressInput } from "./AddressInput";
+import { Button, Input, Modal, Select, Spinner } from "./ui";
+import { api, system } from "../lib/api";
+import { cn } from "../lib/cn";
+import { fmtSize, htmlToText } from "../lib/format";
+import { useAccounts, useSendMail } from "../lib/queries";
+import { toastError, useUi, type ComposePrefill } from "../lib/store";
+import type { Addr, Draft, DraftAttachment } from "../lib/types";
+
+export function Compose() {
+  const prefill = useUi((s) => s.compose);
+  if (!prefill) return null;
+  return <ComposeWindow key={prefill.draft?.id ?? "new"} prefill={prefill} />;
+}
+
+function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
+  const d = prefill.draft;
+  const accounts = useAccounts();
+  const qc = useQueryClient();
+  const sendMutation = useSendMail();
+  const closeCompose = useUi((s) => s.closeCompose);
+  const pushToast = useUi((s) => s.pushToast);
+
+  const [accountId, setAccountId] = useState<string | null>(prefill.accountId ?? d?.account_id ?? null);
+  const [to, setTo] = useState<Addr[]>(d?.to ?? prefill.to ?? []);
+  const [cc, setCc] = useState<Addr[]>(d?.cc ?? prefill.cc ?? []);
+  const [bcc, setBcc] = useState<Addr[]>(d?.bcc ?? prefill.bcc ?? []);
+  const [showCc, setShowCc] = useState((d?.cc ?? prefill.cc ?? []).length > 0 || (d?.bcc ?? prefill.bcc ?? []).length > 0);
+  const [subject, setSubject] = useState(d?.subject ?? prefill.subject ?? "");
+  const [attachments, setAttachments] = useState<DraftAttachment[]>(d?.attachments ?? prefill.attachments ?? []);
+  const [draftId, setDraftId] = useState<number | null>(d?.id ?? null);
+  const [linking, setLinking] = useState(false);
+  const [linkUrl, setLinkUrl] = useState("");
+  const [dragging, setDragging] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const dirty = useRef(false);
+  const editorRef = useRef<HTMLDivElement>(null);
+  const meta = useRef({
+    inReplyTo: d?.in_reply_to ?? prefill.inReplyTo ?? null,
+    references: d?.references ?? prefill.references ?? [],
+  });
+
+  const enabled = (accounts.data ?? []).filter((a) => a.enabled);
+  const resolvedAccount = accountId && enabled.some((a) => a.id === accountId) ? accountId : (enabled.find((a) => a.is_default) ?? enabled[0])?.id ?? null;
+
+  // 初始化正文（回复/转发带着引用的原文）
+  useEffect(() => {
+    const html = d?.body_html ?? prefill.html ?? "";
+    if (editorRef.current) {
+      editorRef.current.innerHTML = html;
+      // 光标放到最前面
+      const sel = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(editorRef.current);
+      range.collapse(true);
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+    }
+  }, []);
+
+  const bodyHtml = () => editorRef.current?.innerHTML ?? "";
+  const isEmpty = () =>
+    to.length === 0 && cc.length === 0 && bcc.length === 0 && !subject.trim() && !htmlToText(bodyHtml()).trim() && attachments.length === 0;
+  const markDirty = () => {
+    dirty.current = true;
+  };
+
+  const addFiles = (files: DraftAttachment[]) => {
+    setAttachments((prev) => {
+      const have = new Set(prev.map((f) => f.path));
+      return [...prev, ...files.filter((f) => !have.has(f.path))];
+    });
+    markDirty();
+  };
+
+  // 拖文件进来：Tauri 接管了拖放，给的是本地路径
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    void getCurrentWebview()
+      .onDragDropEvent((e) => {
+        if (e.payload.type === "over") setDragging(true);
+        else if (e.payload.type === "leave") setDragging(false);
+        else {
+          setDragging(false);
+          void system.describeFiles(e.payload.paths).then(addFiles).catch(toastError);
+        }
+      })
+      .then((f) => {
+        if (disposed) f();
+        else unlisten = f;
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  // 自动存草稿
+  const saveDraft = async (silent = true) => {
+    if (!resolvedAccount || isEmpty()) return null;
+    const html = bodyHtml();
+    const draft: Draft = {
+      id: draftId,
+      account_id: resolvedAccount,
+      to,
+      cc,
+      bcc,
+      subject,
+      body_html: html,
+      body_text: htmlToText(html),
+      attachments,
+      in_reply_to: meta.current.inReplyTo,
+      references: meta.current.references,
+      updated_at: 0,
+    };
+    try {
+      const saved = await api.saveDraft(draft);
+      setDraftId(saved.id ?? null);
+      dirty.current = false;
+      void qc.invalidateQueries({ queryKey: ["drafts"] });
+      return saved;
+    } catch (e) {
+      if (!silent) toastError(e);
+      return null;
+    }
+  };
+
+  useEffect(() => {
+    const t = window.setInterval(() => {
+      if (dirty.current && !isEmpty()) void saveDraft();
+    }, 20_000);
+    return () => window.clearInterval(t);
+  }, []);
+
+  const close = async () => {
+    if (closing) return;
+    setClosing(true);
+    try {
+      if (isEmpty()) {
+        if (draftId !== null) await api.deleteDraft(draftId);
+      } else {
+        await saveDraft(false);
+        pushToast({ kind: "info", text: "已存入草稿箱" });
+      }
+    } catch (e) {
+      toastError(e);
+    }
+    closeCompose();
+  };
+
+  const send = async () => {
+    if (!resolvedAccount) {
+      pushToast({ kind: "error", text: "还没有可用的邮箱账号", detail: "请先在设置里添加账号" });
+      return;
+    }
+    if (to.length === 0 && cc.length === 0 && bcc.length === 0) {
+      pushToast({ kind: "error", text: "请填写收件人" });
+      return;
+    }
+    const html = bodyHtml();
+    if (!htmlToText(html).trim()) {
+      pushToast({ kind: "error", text: "邮件内容不能为空" });
+      return;
+    }
+    await sendMutation.mutateAsync({
+      account_id: resolvedAccount,
+      to,
+      cc,
+      bcc,
+      subject,
+      html,
+      text: htmlToText(html),
+      attachments,
+      in_reply_to: meta.current.inReplyTo,
+      references: meta.current.references,
+      draft_id: draftId,
+    });
+  };
+
+  const exec = (cmd: string, value?: string) => {
+    editorRef.current?.focus();
+    document.execCommand(cmd, false, value);
+    markDirty();
+  };
+
+  const tool = (icon: React.ReactNode, label: string, onClick: () => void, on?: boolean) => (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onClick}
+      className={cn(
+        "flex h-7 w-7 items-center justify-center rounded text-fg-2 transition-colors hover:bg-surface-2 hover:text-fg",
+        on && "bg-accent-soft text-accent-fg",
+      )}
+    >
+      {icon}
+    </button>
+  );
+
+  const applyingLink = () => {
+    const url = linkUrl.trim();
+    if (!url) return;
+    exec("createLink", /^https?:\/\//i.test(url) ? url : `https://${url}`);
+    setLinking(false);
+    setLinkUrl("");
+  };
+
+  return (
+    <Modal open onClose={() => void close()} title={d ? "继续写草稿" : "新邮件"} width="max-w-4xl" className="h-[86vh]" footer={
+      <>
+        <span className="mr-auto text-xs text-fg-3">{attachments.reduce((n, f) => n + f.size, 0) > 0 ? `附件共 ${fmtSize(attachments.reduce((n, f) => n + f.size, 0))}` : ""}</span>
+        <Button variant="ghost" onClick={() => void saveDraft(false).then(() => pushToast({ kind: "info", text: "已保存到草稿箱" }))}>
+          存草稿
+        </Button>
+        <Button variant="primary" disabled={sendMutation.isPending} onClick={() => void send()}>
+          {sendMutation.isPending && <Spinner className="h-3.5 w-3.5" />}
+          发送
+        </Button>
+      </>
+    }>
+      <div
+        className="flex h-full flex-col"
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            void send();
+          }
+        }}
+      >
+        <div className="border-b border-line text-sm">
+          <Row label="发件账号">
+            <Select value={resolvedAccount ?? ""} onChange={(e) => setAccountId(e.target.value)} className="h-7 border-transparent bg-transparent hover:border-line">
+              {enabled.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.display_name ? `${a.display_name} ` : ""}
+                  {a.email}
+                </option>
+              ))}
+            </Select>
+          </Row>
+          <Row label="收件人">
+            <AddressInput value={to} onChange={setTo} placeholder="姓名 <邮箱>，回车确认；输入时从通讯录联想" autoFocus />
+          </Row>
+          {!showCc && (
+            <div className="flex h-7 items-center pl-[76px]">
+              <button type="button" onClick={() => setShowCc(true)} className="text-xs text-accent hover:underline">
+                添加抄送 / 密送
+              </button>
+            </div>
+          )}
+          {showCc && (
+            <>
+              <Row label="抄送">
+                <AddressInput value={cc} onChange={setCc} placeholder="可选" />
+              </Row>
+              <Row label="密送">
+                <AddressInput value={bcc} onChange={setBcc} placeholder="可选，其他收件人看不到" />
+              </Row>
+            </>
+          )}
+          <Row label="主题">
+            <Input
+              value={subject}
+              onChange={(e) => {
+                setSubject(e.target.value);
+                markDirty();
+              }}
+              placeholder="邮件主题"
+              className="h-7 border-transparent bg-transparent focus:border-accent"
+            />
+          </Row>
+        </div>
+
+        <div className="flex h-9 shrink-0 items-center gap-0.5 border-b border-line px-2">
+          {tool(<Bold className="h-4 w-4" />, "加粗", () => exec("bold"))}
+          {tool(<Italic className="h-4 w-4" />, "斜体", () => exec("italic"))}
+          {tool(<Underline className="h-4 w-4" />, "下划线", () => exec("underline"))}
+          {tool(<Strikethrough className="h-4 w-4" />, "删除线", () => exec("strikeThrough"))}
+          <span className="mx-1 h-4 w-px bg-line" />
+          {tool(<List className="h-4 w-4" />, "项目符号列表", () => exec("insertUnorderedList"))}
+          {tool(<ListOrdered className="h-4 w-4" />, "编号列表", () => exec("insertOrderedList"))}
+          <span className="mx-1 h-4 w-px bg-line" />
+          {tool(<Link className="h-4 w-4" />, "插入链接", () => {
+            if (linking) applyingLink();
+            else {
+              setLinking(true);
+              setLinkUrl("");
+            }
+          }, linking)}
+          {linking && (
+            <input
+              autoFocus
+              value={linkUrl}
+              onChange={(e) => setLinkUrl(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") applyingLink();
+                if (e.key === "Escape") setLinking(false);
+              }}
+              onBlur={() => setLinking(false)}
+              placeholder="网址，回车确认"
+              className="h-6 w-56 rounded border border-line bg-surface px-2 text-[13px] outline-none focus:border-accent"
+            />
+          )}
+          {tool(<RemoveFormatting className="h-4 w-4" />, "清除格式", () => exec("removeFormat"))}
+        </div>
+
+        <div
+          className={cn(
+            "relative min-h-0 flex-1 bg-surface-2/30 transition-colors",
+            dragging && "bg-accent-soft",
+          )}
+        >
+          <div
+            ref={editorRef}
+            contentEditable
+            spellCheck={false}
+            suppressContentEditableWarning
+            onInput={markDirty}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) e.preventDefault();
+            }}
+            className="select-text absolute inset-0 overflow-y-auto px-5 py-3 text-sm leading-relaxed outline-none [&_a]:text-accent [&_blockquote]:border-l [&_blockquote]:border-line [&_blockquote]:pl-3 [&_blockquote]:text-fg-2"
+          />
+          {dragging && (
+            <div className="pointer-events-none absolute inset-2 flex items-center justify-center rounded-lg border-2 border-dashed border-accent bg-accent-soft/80 text-sm font-medium text-accent-fg">
+              松手添加为附件
+            </div>
+          )}
+        </div>
+
+        {attachments.length > 0 && (
+          <div className="flex shrink-0 flex-wrap gap-2 border-t border-line px-4 py-2.5">
+            {attachments.map((f) => (
+              <span key={f.path} className="flex max-w-xs items-center gap-2 rounded-md border border-line bg-surface px-2 py-1 text-[13px]" title={f.path}>
+                <FileIcon className="h-4 w-4 shrink-0 text-fg-3" />
+                <span className="truncate">{f.name}</span>
+                <span className="shrink-0 text-xs text-fg-3">{fmtSize(f.size)}</span>
+                <button
+                  type="button"
+                  aria-label={`移除 ${f.name}`}
+                  onClick={() => {
+                    setAttachments((prev) => prev.filter((x) => x.path !== f.path));
+                    markDirty();
+                  }}
+                  className="flex h-4 w-4 items-center justify-center rounded-full text-fg-3 hover:bg-surface-2 hover:text-fg"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+            <Button size="sm" variant="ghost" onClick={() => void system.pickAttachments().then(addFiles).catch(toastError)}>
+              <Paperclip className="h-3.5 w-3.5" />
+              继续添加
+            </Button>
+          </div>
+        )}
+        {attachments.length === 0 && (
+          <div className="flex h-9 shrink-0 items-center border-t border-line px-2">
+            <Button size="sm" variant="ghost" onClick={() => void system.pickAttachments().then(addFiles).catch(toastError)}>
+              <Paperclip className="h-3.5 w-3.5" />
+              添加附件
+            </Button>
+            <span className="ml-auto pr-2 text-xs text-fg-3">也可以直接把文件拖进来 · Ctrl+Enter 发送</span>
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex items-center border-b border-line/70 last:border-b-0">
+      <div className="w-[76px] shrink-0 pl-4 text-[13px] text-fg-3">{label}</div>
+      <div className="min-w-0 flex-1 py-1 pr-3">{children}</div>
+    </div>
+  );
+}

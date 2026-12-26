@@ -1,0 +1,48 @@
+[package]
+name = "mailhub-core"
+description = "MailHub 核心库：账号、协议、同步、存储、检索、通讯录、统计"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+thiserror = { workspace = true }
+native-tls = { workspace = true }
+
+# 用系统 TLS（Windows 上是 SChannel）：新浪等老服务器只支持 DHE/RSA 老算法，
+# rustls 握手会直接失败，SChannel 与 Outlook 行为一致。
+imap = { version = "3.0.0-alpha.15", default-features = false, features = ["native-tls"] }
+mail-parser = { version = "1.1.1", features = ["full_encoding", "serde"] }
+mail-builder = "2.0.2"
+rusqlite = { version = "0.44.0", features = ["bundled", "functions"] }
+# imap 库解析出的 BODYSTRUCTURE / SectionPath 等类型在这里
+imap-proto = "0.16"
+
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", features = ["serde", "clock"] }
+dirs = "6"
+base64 = "0.22"
+
+# 备份文件的密码加密（PBKDF2 派生密钥 + AES-GCM），授权码不能明文导出
+aes-gcm = "0.10"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha2 = "0.10"
+rand = "0.8"
+
+html-escape = "0.2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-appender = "0.2"
+# 本地 HTTP 接口。查询串自己解析，不用 axum 的 query 特性
+axum = { version = "0.8.9", default-features = false, features = ["json", "tokio", "http1"] }
+# 只用到 oneshot：桌面界面在进程内直接调同一套路由
+tower = { version = "0.5", default-features = false, features = ["util"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,39 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Rust
+/target/
+**/gen/schemas
+
+# MailHub local data
+*.db-shm
+*.db-wal
+
+# MailHub 本机数据与密文，绝不入库
+runtime.json
+*.mailhubbak
+mail/
+files/
+*.db

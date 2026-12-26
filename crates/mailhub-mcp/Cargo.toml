@@ -1,0 +1,27 @@
+[package]
+name = "mailhub-mcp"
+description = "MailHub 的本地 MCP 服务：把 agent 的调用桥接到正在运行的 MailHub"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "mailhub-mcp"
+path = "src/main.rs"
+
+[dependencies]
+# 只用到数据目录和 runtime.json 的读取；邮件能力一律走主程序的本地 HTTP
+mailhub-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+dirs = "6"
+schemars = "1"
+rmcp = { version = "3.17.0", features = ["transport-io"] }
+# 只访问本机回环地址的 HTTP，不需要 TLS
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
+
+[target.'cfg(windows)'.dependencies]
+# 拉起主程序时要能关掉句柄继承，std 的 Command 做不到
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading"] }

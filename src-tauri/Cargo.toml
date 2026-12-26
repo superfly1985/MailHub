@@ -1,0 +1,35 @@
+[package]
+name = "mailhub-app"
+description = "MailHub 桌面端"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "mailhub_app_lib"
+
+[[bin]]
+name = "MailHub"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+mailhub-core = { workspace = true }
+tauri = { workspace = true }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-window-state = "2"
+tauri-plugin-notification = "2"
+# 开机自启；启动参数带 --silent，自启时不弹窗口，安静地待在托盘里
+tauri-plugin-autostart = "2"
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = "0.1"
+
+[dev-dependencies]
+# 只给 examples/gen_icon.rs 画图标源图用
+image = { version = "0.25", default-features = false, features = ["png"] }

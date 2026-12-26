@@ -1,0 +1,211 @@
+// 服务端数据的读写：所有列表都走这里，事件来了统一刷新。
+
+import {
+  keepPreviousData,
+  type QueryClient,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { ask } from "@tauri-apps/plugin-dialog";
+import { useEffect, useState } from "react";
+
+import { api } from "./api";
+import { toastError, useUi } from "./store";
+import type { MsgFilter, SendRequest } from "./types";
+
+export const useAccounts = () => useQuery({ queryKey: ["accounts"], queryFn: api.accounts });
+
+export const useSettings = () => useQuery({ queryKey: ["settings"], queryFn: api.settings });
+
+export const usePresets = () => useQuery({ queryKey: ["presets"], queryFn: api.presets, staleTime: Infinity });
+
+export const useFolders = (accountId?: string | null) =>
+  useQuery({ queryKey: ["folders", accountId], queryFn: () => api.folders(accountId!), enabled: !!accountId });
+
+/** 每个启用的账号一份文件夹列表，顺序和账号列表一致 */
+export function useAllFolders() {
+  const accounts = useAccounts();
+  const enabled = (accounts.data ?? []).filter((a) => a.enabled);
+  const lists = useQueries({
+    queries: enabled.map((a) => ({ queryKey: ["folders", a.id], queryFn: () => api.folders(a.id) })),
+  });
+  return enabled.map((a, i) => ({ account: a, folders: lists[i].data ?? [] }));
+}
+
+export const useDrafts = () => useQuery({ queryKey: ["drafts"], queryFn: () => api.drafts() });
+
+export function useDebounced<T>(value: T, ms: number): T {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const t = window.setTimeout(() => setV(value), ms);
+    return () => window.clearTimeout(t);
+  }, [value, ms]);
+  return v;
+}
+
+const refreshLists = (qc: QueryClient) =>
+  Promise.all([
+    qc.invalidateQueries({ queryKey: ["messages"] }),
+    qc.invalidateQueries({ queryKey: ["folders"] }),
+    qc.invalidateQueries({ queryKey: ["accounts"] }),
+    qc.invalidateQueries({ queryKey: ["drafts"] }),
+    qc.invalidateQueries({ queryKey: ["message"] }),
+  ]);
+
+const refreshStats = (qc: QueryClient) => qc.invalidateQueries({ queryKey: ["stats"] });
+
+/** 当前列表。搜索框停顿 250ms 再查；切换文件夹时旧内容留着不闪 */
+export function useMessages() {
+  const selection = useUi((s) => s.selection);
+  const rawQuery = useUi((s) => s.query);
+  const filter = useUi((s) => s.filter);
+  const limit = useUi((s) => s.limit);
+  const query = useDebounced(rawQuery, 250);
+
+  const body: MsgFilter | null = selection.drafts
+    ? null
+    : {
+        query: query.trim() || null,
+        unread_only: filter === "unread",
+        attachments_only: filter === "attachments",
+        limit,
+        offset: 0,
+        ...(selection.starred
+          ? { starred_only: true }
+          : {
+              account_id: selection.scope === "all" ? null : selection.scope,
+              folder_id: selection.folderId ?? null,
+              role: selection.folderId ? null : (selection.role ?? null),
+            }),
+      };
+
+  return useQuery({
+    queryKey: ["messages", body],
+    queryFn: () => api.messages(body!),
+    enabled: !!body,
+    placeholderData: keepPreviousData,
+    staleTime: 5_000,
+  });
+}
+
+type FlagFields = { id: number; unread: boolean; starred: boolean };
+
+export const useMessage = (id: number | null) =>
+  useQuery({
+    queryKey: ["message", id],
+    queryFn: () => api.message(id!),
+    enabled: id !== null,
+    staleTime: Infinity,
+  });
+
+/** 标记、删除、移动：先在列表缓存里改掉，再让后端同步到服务器 */
+export function useMailActions() {
+  const qc = useQueryClient();
+  const pushToast = useUi((s) => s.pushToast);
+
+  const finish = async (r: { warning: string | null }) => {
+    await refreshLists(qc);
+    if (r.warning) pushToast({ kind: "warning", text: r.warning });
+  };
+
+  const setFlags = async (ids: number[], flags: { unread?: boolean; starred?: boolean }) => {
+    if (ids.length === 0) return;
+    const patch = (m: FlagFields) => (ids.includes(m.id) ? { ...m, ...flags } : m);
+    qc.setQueriesData<{ messages: FlagFields[]; total: number }>({ queryKey: ["messages"] }, (old) =>
+      old ? { ...old, messages: old.messages.map(patch) } : old,
+    );
+    qc.setQueriesData<FlagFields>({ queryKey: ["message"] }, (old) => (old ? patch(old) : old));
+    await finish(await api.setFlags(ids, flags));
+  };
+
+  const remove = async (ids: number[], permanent = false) => {
+    if (ids.length === 0) return;
+    if (permanent) {
+      const yes = await ask(`彻底删除这 ${ids.length} 封邮件？删除后无法恢复。`, {
+        title: "彻底删除",
+        kind: "warning",
+        okLabel: "删除",
+        cancelLabel: "取消",
+      });
+      if (!yes) return;
+    }
+    if (useUi.getState().selectedId !== null && ids.includes(useUi.getState().selectedId!)) {
+      useUi.getState().select(null);
+    }
+    await finish(await api.deleteMessages(ids, permanent));
+  };
+
+  const move = async (ids: number[], toFolderId: number) => {
+    if (ids.length === 0) return;
+    if (useUi.getState().selectedId !== null && ids.includes(useUi.getState().selectedId!)) {
+      useUi.getState().select(null);
+    }
+    await finish(await api.moveMessages(ids, toFolderId));
+  };
+
+  return { setFlags, remove, move };
+}
+
+export const useSendMail = () => {
+  const qc = useQueryClient();
+  const closeCompose = useUi((s) => s.closeCompose);
+  const pushToast = useUi((s) => s.pushToast);
+  return useMutation({
+    mutationFn: (req: SendRequest) => api.send(req),
+    onSuccess: async (r) => {
+      closeCompose();
+      pushToast({ kind: "success", text: "已发送", detail: r.warning ?? undefined });
+      await refreshLists(qc);
+    },
+    onError: toastError,
+  });
+};
+
+export const useSaveContact = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: api.saveContact,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["contacts"] }),
+    onError: toastError,
+  });
+};
+
+export const useDeleteContact = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: api.deleteContact,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["contacts"] }),
+    onError: toastError,
+  });
+};
+
+export const useContacts = (search: string, source: string) =>
+  useQuery({
+    queryKey: ["contacts", search, source],
+    queryFn: () => api.contacts({ search: search || undefined, source: source || undefined }),
+    staleTime: 5_000,
+  });
+
+export const useContactCounts = () => useQuery({ queryKey: ["contacts", "counts"], queryFn: api.contactCounts });
+
+export const useStats = (days: number, accountId?: string) =>
+  useQuery({
+    queryKey: ["stats", days, accountId ?? "all"],
+    queryFn: () => api.stats(days, accountId),
+    staleTime: 60_000,
+  });
+
+/** 通讯录联想：输入停一下再去查 */
+export function useSuggestions(text: string) {
+  const q = useDebounced(text.trim(), 120);
+  return useQuery({
+    queryKey: ["suggest", q],
+    queryFn: () => api.suggest(q),
+    enabled: q.length > 0,
+    staleTime: 30_000,
+  });
+}
+
+export { refreshLists, refreshStats };

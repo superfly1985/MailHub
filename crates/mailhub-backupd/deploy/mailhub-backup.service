@@ -1,0 +1,26 @@
+# MailHub 在线备份服务端（零知识密文存储）
+# 安装：/etc/systemd/system/mailhub-backup.service
+# 数据：/srv/mailhub-backup/backup.db（环境变量 MAILHUB_BACKUP_DB 可改）
+
+[Unit]
+Description=MailHub Online Backup Server (zero-knowledge encrypted blob store)
+After=network.target
+
+[Service]
+Type=simple
+User=mailhub-backup
+Group=mailhub-backup
+ExecStart=/srv/mailhub-backup/mailhub-backupd
+# 默认监听 127.0.0.1:9224，数据库 /srv/mailhub-backup/backup.db
+Environment=MAILHUB_BACKUP_DB=/srv/mailhub-backup/backup.db
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/srv/mailhub-backup
+
+[Install]
+WantedBy=multi-user.target

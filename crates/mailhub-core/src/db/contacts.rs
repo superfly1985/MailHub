@@ -1,0 +1,278 @@
+use rusqlite::{params, OptionalExtension, Row};
+
+use crate::error::*;
+use crate::model::{Contact, ContactInput};
+use crate::db::Store;
+
+const COLS: &str = "id, name, email, note, grp, source, hit_count, first_seen, last_seen";
+
+fn row(r: &Row) -> rusqlite::Result<Contact> {
+    Ok(Contact {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        email: r.get(2)?,
+        note: r.get(3)?,
+        group: r.get(4)?,
+        source: r.get(5)?,
+        hit_count: r.get(6)?,
+        first_seen: r.get(7)?,
+        last_seen: r.get(8)?,
+    })
+}
+
+impl Store {
+    /// search 为空返回全部；source 为空返回所有来源。
+    pub fn list_contacts(&self, search: Option<&str>, source: Option<&str>) -> Result<Vec<Contact>> {
+        let conn = self.lock();
+        let like = search
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| format!("%{}%", s.trim()));
+        let src = source.filter(|s| !s.is_empty());
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {COLS} FROM contacts \
+             WHERE (?1 IS NULL OR name LIKE ?1 OR email LIKE ?1 OR note LIKE ?1 OR grp LIKE ?1) \
+               AND (?2 IS NULL OR source = ?2) \
+             ORDER BY source = 'manual' DESC, source = 'import' DESC, hit_count DESC, name"
+        ))?;
+        let rows = stmt
+            .query_map(params![like, src], row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn get_contact(&self, id: i64) -> Result<Contact> {
+        self.lock()
+            .query_row(
+                &format!("SELECT {COLS} FROM contacts WHERE id = ?1"),
+                params![id],
+                row,
+            )
+            .optional()?
+            .ok_or_else(|| Error::general(format!("联系人不存在: {id}")))
+    }
+
+    pub fn contact_by_email(&self, email: &str) -> Result<Option<Contact>> {
+        Ok(self.lock()
+            .query_row(
+                &format!("SELECT {COLS} FROM contacts WHERE email = ?1 COLLATE NOCASE"),
+                params![email.trim()],
+                row,
+            )
+            .optional()?)
+    }
+
+    /// 按邮箱新增或更新。已存在的记录保留来源和统计，只更新传入的非空字段。
+    pub fn upsert_contact(&self, input: &ContactInput, source: &str) -> Result<Contact> {
+        let now = super::now();
+        let email = input.email.trim().to_string();
+        if email.is_empty() {
+            return Err(Error::general("联系人邮箱不能为空"));
+        }
+        let conn = self.lock();
+        let existing: Option<Contact> = conn
+            .query_row(
+                &format!("SELECT {COLS} FROM contacts WHERE email = ?1 COLLATE NOCASE"),
+                params![&email],
+                row,
+            )
+            .optional()?;
+        let name = input.name.trim().to_string();
+        let note = input.note.trim().to_string();
+        let group = input.group.trim().to_string();
+        match existing {
+            Some(c) => {
+                conn.execute(
+                    "UPDATE contacts SET name = CASE WHEN ?2 = '' THEN name ELSE ?2 END, \
+                       note = CASE WHEN ?3 = '' THEN note ELSE ?3 END, \
+                       grp = CASE WHEN ?4 = '' THEN grp ELSE ?4 END, \
+                       source = CASE WHEN ?5 = 'manual' THEN 'manual' ELSE source END \
+                     WHERE id = ?1",
+                    params![c.id, name, note, group, source],
+                )?;
+                Ok(Contact {
+                    name: if name.is_empty() { c.name } else { name },
+                    note: if note.is_empty() { c.note } else { note },
+                    group: if group.is_empty() { c.group } else { group },
+                    source: if source == "manual" {
+                        "manual".into()
+                    } else {
+                        c.source
+                    },
+                    ..c
+                })
+            }
+            None => {
+                conn.execute(
+                    "INSERT INTO contacts(name, email, note, grp, source, hit_count, first_seen, \
+                       last_seen) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?6)",
+                    params![name, email, note, group, source, now],
+                )?;
+                let id = conn.last_insert_rowid();
+                Ok(Contact {
+                    id,
+                    name,
+                    email,
+                    note,
+                    group,
+                    source: source.to_string(),
+                    hit_count: 0,
+                    first_seen: now,
+                    last_seen: now,
+                })
+            }
+        }
+    }
+
+    /// 从邮件往来自动收集：没见过的发件人建一条 source=auto，见过的累加次数。
+    pub fn touch_sender(&self, email: &str, name: &str, at: i64) -> Result<bool> {
+        let email = email.trim();
+        if email.is_empty() || !email.contains('@') {
+            return Ok(false);
+        }
+        let conn = self.lock();
+        let existing: Option<(i64, String)> = conn
+            .query_row(
+                "SELECT id, name FROM contacts WHERE email = ?1 COLLATE NOCASE",
+                params![email],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        match existing {
+            Some((id, old_name)) => {
+                conn.execute(
+                    "UPDATE contacts SET hit_count = hit_count + 1, last_seen = MAX(last_seen, ?2), \
+                       name = CASE WHEN ?3 = '' THEN name ELSE ?3 END \
+                     WHERE id = ?1",
+                    params![id, at, name.trim()],
+                )?;
+                let _ = old_name;
+                Ok(false)
+            }
+            None => {
+                conn.execute(
+                    "INSERT INTO contacts(name, email, note, grp, source, hit_count, first_seen, \
+                       last_seen) VALUES (?1, ?2, '', '', 'auto', 1, ?3, ?3)",
+                    params![name.trim(), email, at],
+                )?;
+                Ok(true)
+            }
+        }
+    }
+
+    /// 把自动收集的联系人转为正式联系人。
+    pub fn promote_contact(&self, id: i64) -> Result<()> {
+        self.lock().execute(
+            "UPDATE contacts SET source = 'manual' WHERE id = ?1",
+            params![id],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_contact(&self, id: i64) -> Result<()> {
+        self.lock()
+            .execute("DELETE FROM contacts WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    /// (通讯录里的数量, 自动收集的数量)
+    pub fn contact_counts(&self) -> Result<(i64, i64)> {
+        let conn = self.lock();
+        let book: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM contacts WHERE source <> 'auto'",
+            [],
+            |r| r.get(0),
+        )?;
+        let auto: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM contacts WHERE source = 'auto'",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok((book, auto))
+    }
+
+    pub fn all_contacts(&self) -> Result<Vec<Contact>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {COLS} FROM contacts ORDER BY source = 'manual' DESC, name, email"
+        ))?;
+        let rows = stmt
+            .query_map([], row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// 备份恢复用：邮箱没见过就整条插入（连来源和统计一起），见过的跳过、保留本地记录。
+    /// 返回是否新插入。
+    pub fn restore_contact(&self, c: &Contact) -> Result<bool> {
+        let conn = self.lock();
+        let n = conn.execute(
+            "INSERT OR IGNORE INTO contacts(name, email, note, grp, source, hit_count, first_seen, last_seen) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![c.name, c.email, c.note, c.group, c.source, c.hit_count, c.first_seen, c.last_seen],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// 按邮箱批量查，给写信自动补全用。
+    pub fn find_contacts(&self, q: &str, limit: i64) -> Result<Vec<Contact>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {COLS} FROM contacts \
+             WHERE name LIKE ?1 OR email LIKE ?1 \
+             ORDER BY source = 'manual' DESC, hit_count DESC, name LIMIT ?2"
+        ))?;
+        let rows = stmt
+            .query_map(params![format!("%{}%", q.trim()), limit], row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upsert_merge_and_touch() {
+        let store = Store::open_memory().unwrap();
+        let a = store
+            .upsert_contact(
+                &ContactInput {
+                    name: "张三".into(),
+                    email: "Zhang@x.com".into(),
+                    note: "采购".into(),
+                    group: String::new(),
+                    id: None,
+                },
+                "manual",
+            )
+            .unwrap();
+        assert_eq!(a.source, "manual");
+        let b = store
+            .upsert_contact(
+                &ContactInput {
+                    name: String::new(),
+                    email: "zhang@x.com".into(),
+                    note: "采购部".into(),
+                    group: String::new(),
+                    id: None,
+                },
+                "import",
+            )
+            .unwrap();
+        assert_eq!(b.id, a.id);
+        assert_eq!(b.name, "张三");
+        assert_eq!(b.note, "采购部");
+        assert_eq!(b.source, "manual");
+
+        assert!(store.touch_sender("li@x.com", "李四", 100).unwrap());
+        assert!(!store.touch_sender("LI@x.com", "", 200).unwrap());
+        let c = store.contact_by_email("li@x.com").unwrap().unwrap();
+        assert_eq!(c.hit_count, 2);
+        assert_eq!(c.source, "auto");
+        assert_eq!(store.contact_counts().unwrap(), (1, 1));
+
+        let found = store.find_contacts("李", 10).unwrap();
+        assert_eq!(found.len(), 1);
+    }
+}
