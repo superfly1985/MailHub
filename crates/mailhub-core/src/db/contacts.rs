@@ -4,7 +4,7 @@ use crate::error::*;
 use crate::model::{Contact, ContactInput};
 use crate::db::Store;
 
-const COLS: &str = "id, name, email, note, grp, source, hit_count, first_seen, last_seen";
+const COLS: &str = "id, name, email, note, grp, source, hit_count, first_seen, last_seen, enabled";
 
 fn row(r: &Row) -> rusqlite::Result<Contact> {
     Ok(Contact {
@@ -17,6 +17,7 @@ fn row(r: &Row) -> rusqlite::Result<Contact> {
         hit_count: r.get(6)?,
         first_seen: r.get(7)?,
         last_seen: r.get(8)?,
+        enabled: r.get(9)?,
     })
 }
 
@@ -118,6 +119,7 @@ impl Store {
                     hit_count: 0,
                     first_seen: now,
                     last_seen: now,
+                    enabled: true,
                 })
             }
         }
@@ -168,6 +170,15 @@ impl Store {
         Ok(())
     }
 
+    /// 停用/启用：停用后写信联想不再带出这个人，但来往统计照常累加。
+    pub fn set_contact_enabled(&self, id: i64, enabled: bool) -> Result<()> {
+        self.lock().execute(
+            "UPDATE contacts SET enabled = ?2 WHERE id = ?1",
+            params![id, enabled],
+        )?;
+        Ok(())
+    }
+
     pub fn delete_contact(&self, id: i64) -> Result<()> {
         self.lock()
             .execute("DELETE FROM contacts WHERE id = ?1", params![id])?;
@@ -206,19 +217,19 @@ impl Store {
     pub fn restore_contact(&self, c: &Contact) -> Result<bool> {
         let conn = self.lock();
         let n = conn.execute(
-            "INSERT OR IGNORE INTO contacts(name, email, note, grp, source, hit_count, first_seen, last_seen) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![c.name, c.email, c.note, c.group, c.source, c.hit_count, c.first_seen, c.last_seen],
+            "INSERT OR IGNORE INTO contacts(name, email, note, grp, source, hit_count, first_seen, last_seen, enabled) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![c.name, c.email, c.note, c.group, c.source, c.hit_count, c.first_seen, c.last_seen, c.enabled],
         )?;
         Ok(n > 0)
     }
 
-    /// 按邮箱批量查，给写信自动补全用。
+    /// 按邮箱批量查，给写信自动补全用。停用的联系人不出现在联想里。
     pub fn find_contacts(&self, q: &str, limit: i64) -> Result<Vec<Contact>> {
         let conn = self.lock();
         let mut stmt = conn.prepare(&format!(
             "SELECT {COLS} FROM contacts \
-             WHERE name LIKE ?1 OR email LIKE ?1 \
+             WHERE enabled AND (name LIKE ?1 OR email LIKE ?1) \
              ORDER BY source = 'manual' DESC, hit_count DESC, name LIMIT ?2"
         ))?;
         let rows = stmt
@@ -274,5 +285,14 @@ mod tests {
 
         let found = store.find_contacts("李", 10).unwrap();
         assert_eq!(found.len(), 1);
+
+        // 停用的联系人不再进联想，但列表和统计照旧
+        store.set_contact_enabled(found[0].id, false).unwrap();
+        assert!(!store.get_contact(found[0].id).unwrap().enabled);
+        assert!(store.find_contacts("李", 10).unwrap().is_empty());
+        assert_eq!(store.contact_counts().unwrap(), (1, 1));
+        assert_eq!(store.list_contacts(Some("李"), None).unwrap().len(), 1);
+        store.set_contact_enabled(found[0].id, true).unwrap();
+        assert_eq!(store.find_contacts("李", 10).unwrap().len(), 1);
     }
 }

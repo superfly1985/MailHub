@@ -78,6 +78,7 @@ pub fn router(service: Arc<Service>) -> ApiRouter {
         .route("/api/contacts/import", post(handlers::contacts_import))
         .route("/api/contacts/export", post(handlers::contacts_export))
         .route("/api/contacts/promote", post(handlers::promote_contact))
+        .route("/api/contacts/enabled", post(handlers::contact_set_enabled))
         .route("/api/contacts/{id}", delete(handlers::delete_contact))
         .route("/api/stats", get(handlers::stats))
         .route("/api/settings", get(handlers::get_settings).post(handlers::save_settings))

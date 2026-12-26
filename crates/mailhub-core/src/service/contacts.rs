@@ -76,6 +76,13 @@ impl Service {
         Ok(())
     }
 
+    /// 停用/启用联系人：停用后写信联想（快速检索）不再带出
+    pub fn set_contact_enabled(&self, id: i64, enabled: bool) -> Result<()> {
+        self.ctx().store.set_contact_enabled(id, enabled)?;
+        self.mark_online_dirty();
+        Ok(())
+    }
+
     /// 写信时收件人输入框的联想
     pub fn suggest_contacts(&self, q: &str, limit: i64) -> Result<Vec<Contact>> {
         self.ctx().store.find_contacts(q, limit)

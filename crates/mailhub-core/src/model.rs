@@ -292,6 +292,13 @@ pub struct Contact {
     pub hit_count: i64,
     pub first_seen: i64,
     pub last_seen: i64,
+    /// 关掉后不再出现在写信联想（快速检索）里；老备份没这个字段，默认开着
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+}
+
+fn default_enabled() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

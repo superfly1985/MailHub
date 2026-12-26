@@ -35,6 +35,9 @@ pub struct Body {
     #[serde(default)]
     pub permanent: bool,
     pub to: Option<i64>,
+    /// 停用/启用（联系人）
+    #[serde(default)]
+    pub enabled: Option<bool>,
     #[serde(default)]
     pub to_folder_id: Option<i64>,
     #[serde(default)]
@@ -246,6 +249,14 @@ pub async fn delete_contact(State(s): State<Arc<Service>>, Path(id): Path<i64>) 
 pub async fn promote_contact(State(s): State<Arc<Service>>, Json(b): Json<Body>) -> Api<Value> {
     let id = b.id.ok_or_else(|| Error::config("缺少 id"))?;
     s.promote_contact(id)?;
+    ok(json!({ "ok": true }))
+}
+
+/// 停用/启用联系人：停用后写信联想不再带出
+pub async fn contact_set_enabled(State(s): State<Arc<Service>>, Json(b): Json<Body>) -> Api<Value> {
+    let id = b.id.ok_or_else(|| Error::config("缺少 id"))?;
+    let enabled = b.enabled.ok_or_else(|| Error::config("缺少 enabled"))?;
+    s.set_contact_enabled(id, enabled)?;
     ok(json!({ "ok": true }))
 }
 

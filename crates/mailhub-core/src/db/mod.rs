@@ -136,7 +136,8 @@ CREATE TABLE IF NOT EXISTS contacts(
   source     TEXT NOT NULL DEFAULT 'manual',
   hit_count  INTEGER NOT NULL DEFAULT 0,
   first_seen INTEGER NOT NULL,
-  last_seen  INTEGER NOT NULL
+  last_seen  INTEGER NOT NULL,
+  enabled    INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS drafts(
@@ -216,6 +217,8 @@ impl Store {
             },
         )?;
         conn.execute_batch(SCHEMA)?;
+        // 老库补列：表已存在时 CREATE TABLE 不生效，这里轻量迁移，失败（已有该列）忽略
+        let _ = conn.execute("ALTER TABLE contacts ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1", []);
         Ok(Self {
             conn: Mutex::new(conn),
         })
