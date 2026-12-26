@@ -205,14 +205,33 @@ function SenderRow({ rank, sender, max }: { rank: number; sender: { name: string
   const setPage = useUi((s) => s.setPage);
 
   const open = async () => {
-    // 先让列表缓存里有东西，切过去不会闪一下空白
+    // 先让列表缓存里有东西，切过去不会闪一下空白。
+    // 键要和 useMessages 生成的完全一致，差一个字段就等于没预取
     await qc.prefetchQuery({
       queryKey: [
         "messages",
-        { query: `from:${sender.email}`, unread_only: false, attachments_only: false, limit: 200, offset: 0, account_id: null, folder_id: null, role: "inbox" },
+        {
+          query: `from:${sender.email}`,
+          unread_only: false,
+          attachments_only: false,
+          starred_only: false,
+          limit: 200,
+          offset: 0,
+          account_id: null,
+          folder_id: null,
+          role: "inbox",
+        },
       ],
       queryFn: () =>
-        api.messages({ query: `from:${sender.email}`, unread_only: false, attachments_only: false, limit: 200, offset: 0, role: "inbox" }),
+        api.messages({
+          query: `from:${sender.email}`,
+          unread_only: false,
+          attachments_only: false,
+          starred_only: false,
+          limit: 200,
+          offset: 0,
+          role: "inbox",
+        }),
     });
     setPage("mail");
     setSelection({ scope: "all", role: "inbox", title: `来自 ${sender.name || sender.email}` });

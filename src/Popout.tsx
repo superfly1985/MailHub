@@ -8,10 +8,13 @@ import { ComposeWindow } from "./components/Compose";
 import { FullMessage } from "./components/ReadingPane";
 import { EmptyState, Spinner } from "./components/ui";
 import { useMailActions, useMessage, useSettings } from "./lib/queries";
+import { useTheme } from "./lib/theme";
 import type { ComposePrefill } from "./lib/store";
 import { takeComposePrefill } from "./lib/windows";
 
 export function PopoutRoot({ role }: { role: { kind: "compose"; seq: string } | { kind: "reader"; id: number } }) {
+  // 独立窗口也要应用主题和字号，不然深色模式下写信窗是白的
+  useTheme();
   if (role.kind === "compose") return <ComposePopout />;
   return <ReaderPopout id={role.id} />;
 }

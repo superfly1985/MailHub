@@ -1,4 +1,3 @@
-import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 
 import { MessageList } from "./components/MessageList";
@@ -10,6 +9,7 @@ import { cn } from "./lib/cn";
 import { useAppEvents } from "./lib/events";
 import { loadPref, savePref } from "./lib/prefs";
 import { useAccounts, useSettings } from "./lib/queries";
+import { useTheme } from "./lib/theme";
 import { useUi } from "./lib/store";
 import { Contacts } from "./pages/Contacts";
 import { Stats } from "./pages/Stats";
@@ -20,28 +20,11 @@ const MAX_SPLIT = 0.78;
 
 export default function App() {
   useAppEvents();
+  useTheme();
   const page = useUi((s) => s.page);
   const selectedId = useUi((s) => s.selectedId);
-  const settings = useSettings();
   const accounts = useAccounts();
   const greeted = useRef(false);
-
-  // 主题和字号跟着设置走
-  const theme = settings.data?.theme ?? "system";
-  const font = settings.data?.font_scale ?? "normal";
-  useEffect(() => {
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => {
-      const dark = theme === "dark" || (theme === "system" && mq.matches);
-      document.documentElement.classList.toggle("dark", dark);
-      document.documentElement.dataset.font = font;
-      // 标题栏等原生部件跟不了 CSS 类，要走窗口主题
-      void invoke("set_window_theme", { theme: dark ? "dark" : "light" }).catch(() => {});
-    };
-    apply();
-    mq.addEventListener("change", apply);
-    return () => mq.removeEventListener("change", apply);
-  }, [theme, font]);
 
   // 第一次打开、一个账号都没有：直接带到添加页
   useEffect(() => {
@@ -53,7 +36,8 @@ export default function App() {
   }, [accounts.isSuccess, accounts.data]);
 
   // 设置里关掉阅读窗格后：没选邮件时列表占满，选了之后邮件占满
-  const paneOff = settings.data?.reading_pane === "off";
+  const { data: settingsData } = useSettings();
+  const paneOff = settingsData?.reading_pane === "off";
 
   return (
     <div className="flex h-full overflow-hidden">
