@@ -5,18 +5,18 @@
 /* ---------- 主题色 ---------- */
 :root {
   color-scheme: light;
-  /* 大面积纯白刺眼：面板一律改成柔和灰白，层级靠 bg < surface < 白色正文卡片区分 */
-  --bg: #f0f2f5;
+  /* 柔和灰白但层级要拉开：侧栏/应用底比列表面板深一档，边界看得出来 */
+  --bg: #eceff3;
   --surface: #f8f9fb;
   --surface-2: #e9ecf0;
   --fg: #1b1d21;
-  --fg-2: #5b616b;
-  --fg-3: #949aa4;
-  --line: #e2e5e9;
-  /* 蓝加深一档：实蓝按钮上的白字对比更足，不发虚 */
+  --fg-2: #565c66;
+  --fg-3: #848b95;
+  --line: #dfe3e8;
+  /* 激活态要一眼读出蓝，不能灰下去 */
   --accent: #2456c9;
   --accent-hover: #1e49b1;
-  --accent-soft: #dfe8fa;
+  --accent-soft: #d8e4fc;
   --accent-fg: #1b48ba;
   --danger: #d23f31;
   --warning: #b96a00;
@@ -91,16 +91,21 @@ body {
   user-select: none;
   cursor: default;
 }
-input,
-textarea,
-button,
-select {
-  font: inherit;
-  color: inherit;
-}
-button:disabled {
-  opacity: 0.5;
-  pointer-events: none;
+/* 必须放进 base 层：未分层的规则会压过所有 Tailwind 工具类，
+   之前 button{color:inherit} 就是这样把 text-white 全部打穿，
+   浅色模式下蓝底按钮变成黑字 */
+@layer base {
+  input,
+  textarea,
+  button,
+  select {
+    font: inherit;
+    color: inherit;
+  }
+  button:disabled {
+    opacity: 0.5;
+    pointer-events: none;
+  }
 }
 
 /* 细一点的滚动条 */

@@ -14,7 +14,7 @@ import {
   Trash,
   Users,
 } from "lucide-react";
-import { useState, type ComponentType, type ReactNode } from "react";
+import { Fragment, useState, type ComponentType, type ReactNode } from "react";
 
 import { cn } from "../lib/cn";
 import { fmtRelative } from "../lib/format";
@@ -238,9 +238,14 @@ export function Sidebar() {
                     className="min-w-0 flex-1 pt-0.5 text-left"
                     title={`${account.label || account.email} 的收件箱`}
                   >
-                    {/* 名字长了折两行显示全，不再截断 */}
-                    <span className="line-clamp-2 break-all text-xs font-semibold leading-snug text-fg-3">
-                      {account.email}
+                    {/* 名字长了折两行显示全；@ 和 . 后给断行机会，别把域名劈开 */}
+                    <span className="line-clamp-2 break-all text-xs font-semibold leading-snug text-fg-2">
+                      {account.email.split(/(?<=[@.])/).map((part, i) => (
+                        <Fragment key={i}>
+                          {part}
+                          {/[@.]$/.test(part) && <wbr />}
+                        </Fragment>
+                      ))}
                     </span>
                   </button>
                   {account.is_default && (

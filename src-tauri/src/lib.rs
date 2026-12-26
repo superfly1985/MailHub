@@ -55,6 +55,7 @@ pub fn run() {
             commands::mcp_config,
             commands::quit_app,
             commands::restart_app,
+            commands::set_window_theme,
             commands::app_info
         ])
         .setup(move |app| boot(app.handle().clone(), silent))

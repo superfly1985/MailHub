@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 
 import { MessageList } from "./components/MessageList";
@@ -31,8 +32,11 @@ export default function App() {
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
-      document.documentElement.classList.toggle("dark", theme === "dark" || (theme === "system" && mq.matches));
+      const dark = theme === "dark" || (theme === "system" && mq.matches);
+      document.documentElement.classList.toggle("dark", dark);
       document.documentElement.dataset.font = font;
+      // 标题栏等原生部件跟不了 CSS 类，要走窗口主题
+      void invoke("set_window_theme", { theme: dark ? "dark" : "light" }).catch(() => {});
     };
     apply();
     mq.addEventListener("change", apply);

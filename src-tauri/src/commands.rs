@@ -158,6 +158,17 @@ pub fn restart_app(app: AppHandle) {
     app.restart();
 }
 
+/// 标题栏等原生部件跟着应用主题走，CSS 类管不到它们
+#[tauri::command]
+pub fn set_window_theme(window: tauri::WebviewWindow, theme: String) -> Result<(), String> {
+    let t = match theme.as_str() {
+        "dark" => Some(tauri::Theme::Dark),
+        "light" => Some(tauri::Theme::Light),
+        _ => None,
+    };
+    window.set_theme(t).map_err(|e| e.to_string())
+}
+
 /// 打开独立窗口：写信、阅读。窗口自己的角色由窗口标签决定（compose-* / reader-*）。
 /// 已存在就拿到前台，不重复开。
 #[tauri::command]
