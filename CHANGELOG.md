@@ -2,6 +2,21 @@
 
 本文件记录用户可见更新，格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.4.0] - 2026-12-27
+
+### Added
+
+- 通讯录标签：预置标签（同事/客户/供应商/家人/朋友/订阅）、行内下拉选标签、每标签固定配色、按标签筛选；AI 可通过 MCP 批量打标签
+- 独立邮件组：群发收件人集合，写信时按组带入收/抄/密送，随云端备份多机同步；MCP 新增 mail_groups 工具
+- 自动更新：设置 → 通用 → 检查更新，更新包带签名验证；更新源主用自家下载页、GitHub Releases 兜底
+- 侧栏标题显示版本号，有新版本带红点，点击直达更新页
+- MCP 全工具跑通并配完整文档；备份服务器上线免登录的 MCP 文档页和下载页（mailhub-backup.meta-qa.cn）
+
+### Fixed
+
+- 修掉建邮件组会卡死整个程序的死锁
+- MCP 补齐 mail_contacts 打标签、mail_groups、mail_backup 等工具并实测 17/17 通过
+
 ## [0.3.0] - 2026-12-26
 
 ### Added
