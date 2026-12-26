@@ -37,3 +37,10 @@ runtime.json
 mail/
 files/
 *.db
+
+# 环境变量与密钥（授权码绝不入库），系统临时文件
+.env
+.env.*
+!.env.example
+*.tmp
+Thumbs.db
