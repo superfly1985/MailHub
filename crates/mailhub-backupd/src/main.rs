@@ -752,6 +752,11 @@ fn parse_json(body: &Bytes) -> ApiResult<Value> {
         .map_err(|_| ApiError::config("请求体不是合法的 JSON"))
 }
 
+/// GET /：产品主页。
+async fn home_page() -> Html<&'static str> {
+    Html(HOME_HTML)
+}
+
 /// GET /docs：公开的 MCP 使用文档，给 AI 助手抓取用，不需要登录。
 async fn docs_page() -> Html<&'static str> {
     Html(DOCS_HTML)
@@ -1126,7 +1131,16 @@ const ADMIN_LOGIN_HTML: &str = r#"<!doctype html>
 <style>
 :root { color-scheme: light; }
 * { box-sizing: border-box; margin: 0; }
-body { font-family: system-ui, "Microsoft YaHei", sans-serif; background: #f4f5f7; color: #1f2329; min-height: 100vh; display: flex; align-items: center; justify-content: center; }
+.topnav { position: absolute; top: 0; left: 0; right: 0; }
+/* 顶部导航：MailHub 标志回主页，右侧三个入口，当前页高亮 */
+.topnav { display: flex; align-items: center; gap: 20px; max-width: 860px; padding: 14px 24px; }
+.topnav .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; color: #1f2329; text-decoration: none; }
+.topnav nav { margin-left: auto; display: flex; gap: 6px; }
+.topnav nav a { color: #646a73; text-decoration: none; font-size: 14px; padding: 5px 12px; border-radius: 6px; }
+.topnav nav a:hover { color: #1f2329; background: #e9ebef; }
+.topnav nav a.on { color: #1f2329; font-weight: 500; background: #e9ebef; }
+.topnav .brand svg { border-radius: 6px; }
+body { position: relative; font-family: system-ui, "Microsoft YaHei", sans-serif; background: #f4f5f7; color: #1f2329; min-height: 100vh; display: flex; align-items: center; justify-content: center; }
 .card { background: #fff; border: 1px solid #e0e2e8; border-radius: 12px; padding: 40px; width: 360px; }
 h1 { font-size: 20px; margin-bottom: 4px; }
 .sub { color: #646a73; font-size: 13px; margin-bottom: 24px; }
@@ -1139,6 +1153,7 @@ button:hover { background: #1d4ed8; }
 </style>
 </head>
 <body>
+<div class="topnav"><a class="brand" href="/"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><rect width="24" height="24" rx="6" fill='#2563eb'/><path d="M5 8.5c0-.8.7-1.5 1.5-1.5h11c.8 0 1.5.7 1.5 1.5v7c0 .8-.7 1.5-1.5 1.5h-11C5.7 17 5 16.3 5 15.5v-7z" fill='#fff'/><path d="M5.5 8.5l6.5 5 6.5-5" stroke='#2563eb' stroke-width="1.4" fill="none"/></svg>MailHub</a><nav><a href="/downloads/">下载</a><a href="/docs">文档</a><a href="/admin" class="on">管理</a></nav></div>
 <main class="card">
 <h1>MailHub 备份管理后台</h1>
 <p class="sub">在线备份服务端 · 仅限管理员</p>
@@ -1187,6 +1202,8 @@ header { display: flex; align-items: center; gap: 12px; padding: 12px 24px; back
 header h1 { font-size: 16px; font-weight: 600; }
 header .who { color: #646a73; font-size: 13px; }
 header .spacer { flex: 1; }
+header .al { color: #646a73; text-decoration: none; font-size: 13px; padding: 5px 10px; border-radius: 6px; }
+header .al:hover { color: #1f2329; background: #e9ebef; }
 header button { padding: 6px 14px; background: #fff; color: #41464f; border: 1px solid #c9cdd4; border-radius: 8px; cursor: pointer; font-size: 13px; }
 header button:hover { border-color: #2563eb; color: #2563eb; }
 main { max-width: 1080px; margin: 24px auto; padding: 0 24px; }
@@ -1231,6 +1248,7 @@ td.id { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
 <h1>MailHub 备份管理后台</h1>
 <span class="who" id="who"></span>
 <span class="spacer"></span>
+<a class="al" href="/">主页</a><a class="al" href="/downloads/">下载</a><a class="al" href="/docs">文档</a>
 <button id="out">退出登录</button>
 </header>
 <main>
@@ -1499,6 +1517,15 @@ const DOCS_HTML: &str = r#"<!doctype html>
 :root { color-scheme: light; }
 * { box-sizing: border-box; margin: 0; }
 body { font-family: system-ui, "Microsoft YaHei", sans-serif; background: #f4f5f7; color: #1f2329; line-height: 1.7; }
+
+/* 顶部导航：MailHub 标志回主页，右侧三个入口，当前页高亮 */
+.topnav { display: flex; align-items: center; gap: 20px; max-width: 860px; margin: 0 auto; padding: 14px 24px 0; }
+.topnav .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; color: #1f2329; text-decoration: none; }
+.topnav nav { margin-left: auto; display: flex; gap: 6px; }
+.topnav nav a { color: #646a73; text-decoration: none; font-size: 14px; padding: 5px 12px; border-radius: 6px; }
+.topnav nav a:hover { color: #1f2329; background: #e9ebef; }
+.topnav nav a.on { color: #1f2329; font-weight: 500; background: #e9ebef; }
+.topnav .brand svg { border-radius: 6px; }
 main { max-width: 860px; margin: 0 auto; padding: 40px 24px 80px; }
 h1 { font-size: 26px; margin-bottom: 8px; }
 h2 { font-size: 19px; margin: 36px 0 12px; padding-top: 16px; border-top: 1px solid #e0e2e8; }
@@ -1515,6 +1542,7 @@ th { background: #eef0f3; }
 </style>
 </head>
 <body>
+<div class="topnav"><a class="brand" href="/"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><rect width="24" height="24" rx="6" fill='#2563eb'/><path d="M5 8.5c0-.8.7-1.5 1.5-1.5h11c.8 0 1.5.7 1.5 1.5v7c0 .8-.7 1.5-1.5 1.5h-11C5.7 17 5 16.3 5 15.5v-7z" fill='#fff'/><path d="M5.5 8.5l6.5 5 6.5-5" stroke='#2563eb' stroke-width="1.4" fill="none"/></svg>MailHub</a><nav><a href="/downloads/">下载</a><a href="/docs" class="on">文档</a><a href="/admin">管理</a></nav></div>
 <main>
 <h1>MailHub MCP 使用说明</h1>
 <p class="meta">MailHub 是 Windows 本机邮件客户端。本页写给 AI 助手看：接入 MCP 后可以做什么、每个工具怎么传参。</p>
@@ -1656,10 +1684,97 @@ mail_send   { "bcc": ["a@x.com", "b@x.com"], "subject": "通知", "text": "..." 
 </html>
 "#;
 
+
+/// GET /：产品主页，三个入口（下载/文档/管理），版本徽标和运行状态走 fetch。
+const HOME_HTML: &str = r#"<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MailHub — 本机邮件客户端</title>
+<style>
+:root { color-scheme: light; }
+* { box-sizing: border-box; margin: 0; }
+body { font-family: system-ui, "Microsoft YaHei", sans-serif; background: #f4f5f7; color: #1f2329; line-height: 1.7; min-height: 100vh; }
+
+/* 顶部导航：MailHub 标志回主页，右侧三个入口，当前页高亮 */
+.topnav { display: flex; align-items: center; gap: 20px; max-width: 860px; margin: 0 auto; padding: 14px 24px 0; }
+.topnav .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; color: #1f2329; text-decoration: none; }
+.topnav nav { margin-left: auto; display: flex; gap: 6px; }
+.topnav nav a { color: #646a73; text-decoration: none; font-size: 14px; padding: 5px 12px; border-radius: 6px; }
+.topnav nav a:hover { color: #1f2329; background: #e9ebef; }
+.topnav nav a.on { color: #1f2329; font-weight: 500; background: #e9ebef; }
+.topnav .brand svg { border-radius: 6px; }
+main { max-width: 860px; margin: 0 auto; padding: 40px 24px 60px; }
+.hero { text-align: center; padding: 36px 0 44px; }
+.hero .mark svg { border-radius: 14px; }
+.hero h1 { font-size: 34px; margin: 14px 0 6px; }
+.hero .tag { color: #646a73; max-width: 560px; margin: 0 auto; }
+.hero .ver { margin-top: 14px; font-size: 14px; color: #646a73; }
+.hero .ver b { color: #1f2329; }
+.hero .ver a { color: #2563eb; text-decoration: none; font-weight: 500; }
+.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+@media (max-width: 720px) { .cards { grid-template-columns: 1fr; } }
+.card { background: #fff; border: 1px solid #e0e2e8; border-radius: 12px; padding: 22px; text-decoration: none; color: inherit; display: block; transition: box-shadow .15s, transform .15s; }
+.card:hover { box-shadow: 0 4px 14px rgba(31, 35, 41, .08); transform: translateY(-2px); }
+.card svg { color: #2563eb; }
+.card h2 { font-size: 16px; margin: 10px 0 6px; }
+.card p { font-size: 13.5px; color: #646a73; line-height: 1.65; }
+.card .go { display: inline-block; margin-top: 12px; color: #2563eb; font-size: 13.5px; font-weight: 500; }
+.foot { text-align: center; color: #8a9099; font-size: 13px; margin-top: 40px; }
+.foot .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #22a06b; margin-right: 6px; }
+.foot.down .dot { background: #d92d20; }
+</style>
+</head>
+<body>
+<div class="topnav"><a class="brand" href="/"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><rect width="24" height="24" rx="6" fill='#2563eb'/><path d="M5 8.5c0-.8.7-1.5 1.5-1.5h11c.8 0 1.5.7 1.5 1.5v7c0 .8-.7 1.5-1.5 1.5h-11C5.7 17 5 16.3 5 15.5v-7z" fill='#fff'/><path d="M5.5 8.5l6.5 5 6.5-5" stroke='#2563eb' stroke-width="1.4" fill="none"/></svg>MailHub</a><nav><a href="/downloads/">下载</a><a href="/docs">文档</a><a href="/admin">管理</a></nav></div>
+<main>
+<section class="hero">
+  <div class="mark"><svg width="56" height="56" viewBox="0 0 24 24" fill="none"><rect width="24" height="24" rx="6" fill='#2563eb'/><path d="M5 8.5c0-.8.7-1.5 1.5-1.5h11c.8 0 1.5.7 1.5 1.5v7c0 .8-.7 1.5-1.5 1.5h-11C5.7 17 5 16.3 5 15.5v-7z" fill='#fff'/><path d="M5.5 8.5l6.5 5 6.5-5" stroke='#2563eb' stroke-width="1.4" fill="none"/></svg></div>
+  <h1>MailHub</h1>
+  <p class="tag">Windows 本机邮件客户端：多账号收发、全文检索、通讯录、统计，自带 MCP 服务让 AI 助手替你处理邮件。</p>
+  <p class="ver" id="ver"><a href="/downloads/">获取最新版本</a></p>
+</section>
+<section class="cards">
+  <a class="card" href="/downloads/">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m8 11 4 4 4-4"/><path d="M4 21h16"/></svg>
+    <h2>下载客户端</h2>
+    <p>Windows 安装包，按当前用户安装，无需管理员权限。安装包带数字签名验证，升级走应用内自动更新。</p>
+    <span class="go">前往下载 →</span>
+  </a>
+  <a class="card" href="/docs">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+    <h2>MCP 文档</h2>
+    <p>把 MailHub 接入 AI 助手：收发、检索、群发、统计的 12 个工具完整说明，可以直接把链接发给 AI 自己读。</p>
+    <span class="go">查看文档 →</span>
+  </a>
+  <a class="card" href="/admin">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 7.9-8 9-4.6-1.1-8-4.5-8-9V6l8-3z"/></svg>
+    <h2>管理后台</h2>
+    <p>服务运行状态、注册用户、邀请码和用量管理。仅限管理员，登录后才显示数据。</p>
+    <span class="go">进入后台 →</span>
+  </a>
+</section>
+<p class="foot" id="foot"></p>
+</main>
+<script>
+fetch('/downloads/latest.json', { cache: 'no-store' })
+  .then((r) => { if (!r.ok) throw 0; return r.json(); })
+  .then((m) => { document.getElementById('ver').innerHTML = '最新版本 <b>v' + m.version + '</b>　<a href="/downloads/">下载</a>'; })
+  .catch(() => { document.getElementById('ver').innerHTML = '暂无发布版本，稍后再来看看'; });
+fetch('/health').then((r) => r.json()).then((h) => {
+  document.getElementById('foot').innerHTML = '<span class="dot"></span>服务运行中 · 服务端 v' + h.version;
+}).catch(() => { const f = document.getElementById('foot'); f.textContent = '服务探测失败'; f.className = 'foot down'; });
+</script>
+</body>
+</html>
+"#;
+
 // ---------- 路由 ----------
 
 fn router(svc: Arc<Svc>) -> Router {
     Router::new()
+        .route("/", get(home_page))
         .route("/health", get(health))
         .route("/docs", get(docs_page))
         .route("/v1/register", post(register))
