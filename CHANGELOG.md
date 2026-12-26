@@ -2,6 +2,13 @@
 
 本文件记录用户可见更新，格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.4.1] - 2026-12-27
+
+### Fixed
+
+- 新浪邮箱反复报"TLS 握手失败"：被服务器临时掐断的握手不再误判为证书错误（一次就等 30 分钟），改为指数退避几十秒自动恢复
+- 补上被 .gitignore 误挡的 mail 源码模块，公开仓库源码现已完整
+
 ## [0.4.0] - 2026-12-27
 
 ### Added
