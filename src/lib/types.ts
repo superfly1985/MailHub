@@ -185,6 +185,27 @@ export interface Contact {
   enabled: boolean;
 }
 
+/** 邮件组（群发用的收件人集合），和联系人身上的标签是两回事；参与云端同步 */
+export interface GroupMember {
+  email: string;
+  name: string;
+}
+
+export interface MailGroup {
+  id: string;
+  /** 全局唯一：跨设备合并按名字对上 */
+  name: string;
+  members: GroupMember[];
+  created_at: number;
+  updated_at: number;
+}
+
+export interface MailGroupInput {
+  id: string | null;
+  name: string;
+  members: GroupMember[];
+}
+
 export interface ContactInput {
   id?: number | null;
   name?: string;
@@ -329,6 +350,8 @@ export interface RestoreReport {
   accounts: number;
   contacts_new: number;
   contacts_kept: number;
+  groups_new: number;
+  groups_kept: number;
 }
 
 /** 云端账号的状态（GET /api/online） */

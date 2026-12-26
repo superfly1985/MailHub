@@ -5,6 +5,7 @@
 
 mod backup;
 mod contacts;
+mod groups;
 mod mail;
 mod online;
 

@@ -15,6 +15,7 @@ import {
   RemoveFormatting,
   Strikethrough,
   Underline,
+  Users,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -24,10 +25,10 @@ import { Button, IconButton, Input, Select, Spinner } from "./ui";
 import { api, system } from "../lib/api";
 import { cn } from "../lib/cn";
 import { fmtSize, htmlToText } from "../lib/format";
-import { useAccounts, useSendMail } from "../lib/queries";
+import { useAccounts, useGroups, useSendMail } from "../lib/queries";
 import { toastError, useUi, type ComposePrefill } from "../lib/store";
 import { finishCompose } from "../lib/windows";
-import type { Addr, Draft, DraftAttachment } from "../lib/types";
+import type { Addr, Draft, DraftAttachment, GroupMember } from "../lib/types";
 
 export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
   const d = prefill.draft;
@@ -67,6 +68,16 @@ export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
 
   const enabled = (accounts.data ?? []).filter((a) => a.enabled);
   const resolvedAccount = accountId && enabled.some((a) => a.id === accountId) ? accountId : (enabled.find((a) => a.is_default) ?? enabled[0])?.id ?? null;
+
+  // 插入邮件组：成员按邮箱去重后追加到对应字段，就是普通多收件人，服务商全兼容
+  const insertGroup = (members: GroupMember[], field: "to" | "cc" | "bcc") => {
+    const setter = field === "to" ? setTo : field === "cc" ? setCc : setBcc;
+    setter((cur) => {
+      const have = new Set(cur.map((a) => a.email.toLowerCase()));
+      return [...cur, ...members.filter((m) => m.email && !have.has(m.email.toLowerCase())).map((m) => ({ name: m.name, email: m.email }))];
+    });
+    markDirty();
+  };
 
   // 初始化正文（回复/转发带着引用的原文）
   useEffect(() => {
@@ -298,15 +309,19 @@ export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
             </Select>
           </Row>
           <Row label="收件人">
-            <AddressInput
-              value={to}
-              onChange={(next) => {
-                setTo(next);
-                markDirty();
-              }}
-              placeholder="姓名 <邮箱>，回车确认；输入时从通讯录联想"
-              autoFocus
-            />
+            <div className="flex min-w-0 items-center gap-1.5">
+              <AddressInput
+                value={to}
+                onChange={(next) => {
+                  setTo(next);
+                  markDirty();
+                }}
+                placeholder="姓名 <邮箱>，回车确认；输入时从通讯录联想"
+                autoFocus
+                className="min-w-0 flex-1"
+              />
+              <GroupPicker onPick={(ms) => insertGroup(ms, "to")} />
+            </div>
           </Row>
           {!showCc && (
             <div className="flex h-7 items-center pl-[5.429rem]">
@@ -318,24 +333,32 @@ export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
           {showCc && (
             <>
               <Row label="抄送">
-                <AddressInput
-                  value={cc}
-                  onChange={(next) => {
-                    setCc(next);
-                    markDirty();
-                  }}
-                  placeholder="可选"
-                />
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <AddressInput
+                    value={cc}
+                    onChange={(next) => {
+                      setCc(next);
+                      markDirty();
+                    }}
+                    placeholder="可选"
+                    className="min-w-0 flex-1"
+                  />
+                  <GroupPicker onPick={(ms) => insertGroup(ms, "cc")} />
+                </div>
               </Row>
               <Row label="密送">
-                <AddressInput
-                  value={bcc}
-                  onChange={(next) => {
-                    setBcc(next);
-                    markDirty();
-                  }}
-                  placeholder="可选，其他收件人看不到"
-                />
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <AddressInput
+                    value={bcc}
+                    onChange={(next) => {
+                      setBcc(next);
+                      markDirty();
+                    }}
+                    placeholder="可选，其他收件人看不到"
+                    className="min-w-0 flex-1"
+                  />
+                  <GroupPicker onPick={(ms) => insertGroup(ms, "bcc")} />
+                </div>
               </Row>
             </>
           )}
@@ -465,6 +488,54 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
     <div className="flex items-center border-b border-line/70 last:border-b-0">
       <div className="w-[5.429rem] shrink-0 pl-4 text-[0.929rem] text-fg-3">{label}</div>
       <div className="min-w-0 flex-1 py-1 pr-3">{children}</div>
+    </div>
+  );
+}
+
+/** 行尾的邮件组按钮：点开列全部组，选一个整组插入当前字段 */
+function GroupPicker({ onPick }: { onPick: (members: GroupMember[]) => void }) {
+  const groups = useGroups();
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [open]);
+
+  const list = groups.data ?? [];
+  return (
+    <div className="relative shrink-0" ref={ref}>
+      <IconButton
+        label={list.length === 0 ? "还没有邮件组（到通讯录的「邮件组」里创建）" : "插入邮件组"}
+        disabled={list.length === 0}
+        onClick={() => setOpen(!open)}
+        className="h-6 w-6"
+      >
+        <Users className="h-3.5 w-3.5" />
+      </IconButton>
+      {open && (
+        <div className="animate-rise absolute right-0 top-7 z-20 max-h-64 w-56 overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-lg">
+          {list.map((g) => (
+            <button
+              key={g.id}
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onPick(g.members);
+              }}
+              className="flex h-8 w-full items-center justify-between rounded-md px-2.5 text-left text-[0.929rem] hover:bg-surface-2"
+            >
+              <span className="min-w-0 truncate">{g.name}</span>
+              <span className="ml-2 shrink-0 text-xs text-fg-3">{g.members.length} 人</span>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

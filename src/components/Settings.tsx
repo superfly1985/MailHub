@@ -415,7 +415,7 @@ function BackupModal({ mode, onClose }: { mode: { kind: "export" | "import"; pat
         const r = await api.importBackup(mode.path, password);
         pushToast({
           kind: "success",
-          text: `恢复完成：账号 ${r.accounts} 个，新联系人 ${r.contacts_new} 位、保留已有 ${r.contacts_kept} 位`,
+          text: `恢复完成：账号 ${r.accounts} 个，新联系人 ${r.contacts_new} 位、保留已有 ${r.contacts_kept} 位，邮件组新建 ${r.groups_new} 个`,
         });
         await qc.invalidateQueries({ queryKey: ["accounts"] });
         await qc.invalidateQueries({ queryKey: ["settings"] });
@@ -647,7 +647,8 @@ function McpTab() {
             ["mail_read", "读一封邮件的正文和附件"],
             ["mail_send", "发邮件，可带附件"],
             ["mail_manage", "标已读、星标、移动、删除"],
-            ["mail_contacts", "查联系人、增删、导入导出"],
+            ["mail_contacts", "查联系人、增删、导入导出、批量打标签"],
+            ["mail_groups", "邮件组（群发收件人集合）：建组、改组、删组"],
             ["mail_stats", "收发统计、活跃时段、来往最多的人"],
             ["mail_sync", "立即同步、查看同步状态"],
             ["mail_save_attachment", "把附件存到指定位置"],
@@ -658,6 +659,13 @@ function McpTab() {
               <span className="min-w-0 text-fg-2">{desc}</span>
             </div>
           ))}
+          <p className="px-2 pt-2 text-[0.929rem] text-fg-3">
+            每个工具的完整参数说明见{" "}
+            <a className="text-accent-fg underline underline-offset-2" href="https://mailhub-backup.meta-qa.cn/docs" target="_blank" rel="noreferrer">
+              在线文档（mailhub-backup.meta-qa.cn/docs）
+            </a>
+            ，可以直接把这个地址发给 AI 助手让它自己读。
+          </p>
         </div>
       </div>
     </div>
@@ -1015,7 +1023,7 @@ function CloudLoginModal({ defaultUsername, onClose, onDone }: { defaultUsername
         const r = await api.onlineRestore(password);
         await qc.invalidateQueries({ queryKey: ["accounts"] });
         await qc.invalidateQueries({ queryKey: ["settings"] });
-        pushToast({ kind: "success", text: `恢复完成：账号 ${r.accounts} 个，新联系人 ${r.contacts_new} 位` });
+        pushToast({ kind: "success", text: `恢复完成：账号 ${r.accounts} 个，新联系人 ${r.contacts_new} 位，邮件组新建 ${r.groups_new} 个` });
       }
     } catch (e) {
       toastError(e);
@@ -1064,7 +1072,7 @@ function CloudRestoreModal({ onClose, onDone }: { onClose: () => void; onDone: (
       const r = await api.onlineRestore(password || undefined);
       pushToast({
         kind: "success",
-        text: `恢复完成：账号 ${r.accounts} 个，新联系人 ${r.contacts_new} 位、保留已有 ${r.contacts_kept} 位`,
+        text: `恢复完成：账号 ${r.accounts} 个，新联系人 ${r.contacts_new} 位、保留已有 ${r.contacts_kept} 位，邮件组新建 ${r.groups_new} 个`,
       });
       await qc.invalidateQueries({ queryKey: ["accounts"] });
       await qc.invalidateQueries({ queryKey: ["settings"] });

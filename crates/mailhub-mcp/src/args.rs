@@ -117,7 +117,7 @@ pub struct ManageArgs {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ContactArgs {
-    /// list 列出（可按 search 过滤） | get 按 id 查 | add 新增（同名邮箱已存在则更新） | update 按 id 修改 | delete 按 id 删除 | promote 把自动收集的联系人转为正式联系人 | enable/disable 停用或启用（停用后写信联想不再带出） | counts 数量 | import 从外部通讯录文件导入 | export 把本地通讯录合并进外部文件
+    /// list 列出（可按 search 过滤） | get 按 id 查 | add 新增（同名邮箱已存在则更新） | update 按 id 修改 | delete 按 id 删除 | tag 按邮箱批量打标签（给 contacts 传 [{email, tag}]，标签建议用预置：同事/客户/供应商/家人/朋友/订阅；空串清除） | promote 把自动收集的联系人转为正式联系人 | enable/disable 停用或启用（停用后写信联想不再带出） | counts 数量 | import 从外部通讯录文件导入 | export 把本地通讯录合并进外部文件
     pub action: String,
     /// 联系人 id
     #[serde(default)]
@@ -149,12 +149,27 @@ pub struct ContactArgs {
     /// export：是否带上自动收集的联系人，默认 false
     #[serde(default)]
     pub include_auto: Option<bool>,
-    /// import：直接给联系人列表 [{name, email, note}]，不从文件读
+    /// import：直接给联系人列表 [{name, email, note}]；tag：给 [{email, tag}] 批量打标签
     #[serde(default)]
     pub contacts: Option<Vec<serde_json::Value>>,
     /// enable / disable：true 启用、false 停用；enable 时不填默认 true，disable 时默认 false
     #[serde(default)]
     pub enabled: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct GroupArgs {
+    /// list 列出全部邮件组（含成员，群发前用它拿收件人名单） | save 新建或更新（传 id 更新、不传新建；组名全局唯一） | delete 按 id 删除
+    pub action: String,
+    /// 邮件组 id（save 更新时、delete 时用）
+    #[serde(default)]
+    pub id: Option<String>,
+    /// 组名
+    #[serde(default)]
+    pub name: Option<String>,
+    /// save：成员列表 [{email, name}]，name 可省略；email 非法或重复的会被丢弃
+    #[serde(default)]
+    pub members: Option<Vec<serde_json::Value>>,
 }
 
 #[derive(Deserialize, JsonSchema)]

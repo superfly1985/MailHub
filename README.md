@@ -48,6 +48,8 @@ pnpm tauri build      # 安装包：target/release/bundle/nsis/MailHub_<版本>_
 
 MailHub 没开也没关系，助手第一次调用时会把它拉起来（后台运行，不弹窗）。
 
+每个工具的完整参数说明在 [docs/MCP.md](docs/MCP.md)；在线版可以直接发给 AI 助手让它自己读：<https://mailhub-backup.meta-qa.cn/docs>
+
 | 工具 | 做什么 |
 | --- | --- |
 | `mail_accounts` | 账号、连接状态、未读数、各账号的文件夹 |
@@ -56,10 +58,12 @@ MailHub 没开也没关系，助手第一次调用时会把它拉起来（后台
 | `mail_read` | 读一封邮件的正文和附件列表（不标已读） |
 | `mail_send` | 发信：收件人、抄送、密送、正文、本地附件；`reply_to` 回信 |
 | `mail_manage` | 标已读 / 未读、星标、删除、彻底删除、移动、下载完整正文 |
-| `mail_contacts` | 通讯录查、增、改、删，和外部通讯录 import / export |
+| `mail_contacts` | 通讯录查、增、改、删、批量打标签，和外部通讯录 import / export |
+| `mail_groups` | 邮件组（群发收件人集合）：建组、改组、删组，随云端备份同步 |
 | `mail_stats` | 收发统计 |
 | `mail_sync` | 立即收取新邮件 |
 | `mail_save_attachment` | 把附件存成本地文件 |
+| `mail_backup` | 云端备份账号：注册 / 登录 / 上传 / 恢复 |
 
 ## 目录
 

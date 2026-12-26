@@ -1,0 +1,171 @@
+# MailHub MCP 使用说明
+
+MailHub 是 Windows 本机邮件客户端。它自带一个 MCP 服务（`mailhub-mcp`），AI 助手接入后可以：列邮件、搜邮件、读信、发信、标记/移动/删除、管理联系人和邮件组、看统计、立即同步、管理云端备份。
+
+**数据边界**：MCP 只连本机回环地址（127.0.0.1）上的 MailHub，邮件数据不出这台电脑。邮箱授权码始终留在 MailHub 里，不会暴露给 AI 助手。发送、标记、删除等操作会同步到邮箱服务器，其余操作都只动本地数据库。
+
+在线版文档（给 AI 助手直接引用）：<https://mailhub-backup.meta-qa.cn/docs>
+
+## 安装
+
+1. 安装并打开 MailHub（安装后路径一般是 `C:\Users\<用户名>\AppData\Local\MailHub\`）。
+2. 把下面的配置加到 AI 助手的 MCP 设置里（MailHub 里也可以在 设置 → MCP 接入 直接复制）：
+
+```json
+{
+  "mcpServers": {
+    "mailhub": { "command": "C:\\Users\\<用户名>\\AppData\\Local\\MailHub\\bin\\mailhub-mcp.exe" }
+  }
+}
+```
+
+3. 重启 AI 助手，工具列表里出现 `mail_*` 开头的工具即成功。
+
+**说明**：
+
+- MailHub 没开也没关系，助手第一次调用工具时 `mailhub-mcp` 会自动把它拉起来（后台运行，不弹窗）。最小化到托盘即可。
+- 账号要先在 MailHub 里添加好（设置 → 账号，填邮箱 + 授权码）。
+- 本地只搜得到已同步下来的邮件。要最新邮件先调 `mail_sync`。
+- `mailhub-mcp` 读取 MailHub 数据目录下 `runtime.json` 里的端口和令牌来回环地址通信，这个令牌是每次启动随机生成的，不要外传。
+
+## 工具总览（12 个）
+
+| 工具 | 用途 |
+|---|---|
+| `mail_accounts` | 列出邮箱账号、连接状态、未读数、文件夹（拿 account_id / folder_id） |
+| `mail_list` | 按文件夹列邮件，最新在前 |
+| `mail_search` | 全文搜索，支持 from: to: after: 等写法 |
+| `mail_read` | 读一封邮件的正文和附件列表（不会标成已读） |
+| `mail_manage` | 标已读/未读、星标、移动、删除、下载完整正文 |
+| `mail_send` | 发邮件，支持 to/cc/bcc、附件、回复串会话 |
+| `mail_contacts` | 联系人增删改查、批量打标签、导入导出 |
+| `mail_groups` | 邮件组（群发收件人集合）的新建/更新/删除/列出 |
+| `mail_stats` | 收发统计、活跃时段、来往最多的人 |
+| `mail_sync` | 立即同步、查看同步状态 |
+| `mail_save_attachment` | 把附件存成本地文件 |
+| `mail_backup` | 云端备份账号：注册/登录/上传/恢复 |
+
+不指定 `account_id` 时都用默认账号。
+
+## 常用工作流
+
+**找邮件并读**：
+
+```
+mail_sync {}
+mail_search { "query": "from:张三 发票 after:7d" }
+mail_read   { "id": 123 }
+```
+
+**回复**（自动带 In-Reply-To/References，客户端能串成会话）：
+
+```
+mail_send { "reply_to": 123, "text": "收到了，明天给你。" }
+```
+
+**发新邮件**：
+
+```
+mail_send { "to": ["李四 <lisi@x.com>"], "cc": ["wang@x.com"],
+            "subject": "合同", "text": "见附件。",
+            "attachments": ["D:/docs/合同.pdf"] }
+```
+
+**群发**：先用 `mail_groups` 建组，再按组发（群发时把收件人放进密送可以互不见地址）：
+
+```
+mail_groups { "action": "save", "name": "客户",
+              "members": [{ "email": "a@x.com", "name": "阿一" }] }
+mail_groups { "action": "list" }
+mail_send   { "bcc": ["a@x.com", "b@x.com"], "subject": "通知", "text": "..." }
+```
+
+**联系人分类**（标签建议用预置：同事/客户/供应商/家人/朋友/订阅）：
+
+```
+mail_contacts { "action": "tag",
+                "contacts": [{ "email": "a@x.com", "tag": "客户" }] }
+```
+
+## 工具参数速查
+
+### mail_accounts
+
+无参数。返回每个账号的 `id`、邮箱、连接状态、未读数和文件夹列表（文件夹含 `id` 和显示名）。其它工具要用的 `account_id`、`folder_id` 都从这里拿。
+
+### mail_list
+
+| 参数 | 说明 |
+|---|---|
+| `role` | inbox 收件箱（默认）/ sent / drafts / trash / junk / archive / all |
+| `account_id` | 只看这个账号 |
+| `folder_id` | 指定文件夹（和 role 二选一） |
+| `unread_only` / `starred_only` / `attachments_only` | 过滤开关 |
+| `limit` / `offset` | 翻页，默认 20，最多 100 |
+
+### mail_search
+
+`query` 支持的写法：`from:` `to:` `subject:` `is:unread` `is:read` `is:starred` `has:attachment` `after:3d`（最近 3 天，也支持 `after:2026-01-01`）`before:` `account:` `folder:`；其余文字全文匹配，中文按字命中，不用分词。例：`from:张三 发票 after:7d`。
+
+### mail_read
+
+| 参数 | 说明 |
+|---|---|
+| `id` | 邮件 id（必填） |
+| `max_chars` | 正文最多返回多少字符，默认 20000 |
+| `include_html` | 是否返回 HTML 原文，默认 false |
+
+返回主题、发件人、时间、正文和 `attachments[]`（每个附件有 `id`、文件名、大小）。
+
+### mail_manage
+
+| 参数 | 说明 |
+|---|---|
+| `action` | `mark_read` `mark_unread` `star` `unstar` `delete`（移到已删除） `delete_forever`（彻底删，不可恢复） `move` `fetch_full`（下载完整正文和附件） |
+| `ids` | 邮件 id 列表；move 时必须属于同一个账号 |
+| `to_folder_id` / `to` | move 的目标，二选一（`to` 可以填角色名或文件夹显示名） |
+
+### mail_send
+
+| 参数 | 说明 |
+|---|---|
+| `to` / `cc` / `bcc` | 收件人列表，每项 `a@b.com` 或 `张三 <a@b.com>`；回复时可省略 to |
+| `subject` | 回复时不填 = 自动 "Re: 原主题" |
+| `text` / `html` | 只给 text 会自动生成对应 HTML；两个都给则互为备选 |
+| `attachments` | 附件本地路径列表 |
+| `account_id` | 用哪个账号发，不填 = 默认账号 |
+| `reply_to` | 回复哪封（邮件 id） |
+
+### mail_contacts
+
+`action`：`list`（可按 `search` 关键字、`source` 过滤）| `get` | `add`（同邮箱已存在则更新）| `update` | `delete` | `tag`（`contacts` 传 `[{email, tag}]` 批量打标签，空串清除）| `promote`（自动收集转正式）| `enable` / `disable`（停用后写信联想不再带出）| `counts` | `import` / `export`（外部 JSON 通讯录文件）。
+
+### mail_groups
+
+`action`：`list`（含成员，群发前用它拿收件人名单）| `save`（传 `id` 更新、不传新建；组名全局唯一，成员 `[{email, name}]`，非法/重复邮箱自动丢弃）| `delete`。
+
+邮件组随云端备份在多台电脑间同步：同名组合并成员（并集），删除不跨设备传播。
+
+### mail_stats
+
+`days`（默认 30）+ `account_id`。返回收发件数量、活跃时段、来往最多的人等。
+
+### mail_sync
+
+`account_id` 可选。触发一次立即同步并返回各账号同步状态。
+
+### mail_save_attachment
+
+`attachment_id`（来自 `mail_read` 的 `attachments[].id`）+ `path`（目录用原文件名，或完整文件路径；不填存到 MailHub 附件目录）。返回保存后的文件路径。
+
+### mail_backup
+
+`action`：`status`（登录和同步状态）| `register`（注册云端账号并开始备份）| `login`（换电脑后在本机登录已有账号）| `logout` | `upload`（立即上传）| `restore`（把服务器备份恢复到本机）| `change_password` | `unlink`（删除云端账号）。
+
+备份是零知识的：服务器只存密文，密码不出本机。恢复时本机已有的数据按邮箱对账号合并、通讯录取并集，不会覆盖丢失。
+
+## 安全与隐私
+
+- MCP 与 MailHub 之间只在 `127.0.0.1` 通信，带启动时随机生成的令牌；令牌和授权码都不要写进日志或对话。
+- `mail_send` 会真实发出邮件，AI 助手发信前建议向用户确认收件人和内容。
+- `mail_manage` 的 `delete_forever` 不可恢复，删除类操作同样建议先确认。

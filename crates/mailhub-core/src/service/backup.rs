@@ -35,6 +35,9 @@ pub(crate) struct BackupData {
     /// 键是备份里账号的 id；恢复时会按邮箱对上现有账号再归位
     pub secrets: HashMap<String, AccountSecret>,
     pub contacts: Vec<Contact>,
+    /// 邮件组是后加的：老备份没这个字段当空表，老版本读到新备份忽略即可
+    #[serde(default)]
+    pub groups: Vec<crate::model::MailGroup>,
     pub settings: crate::db::AppSettings,
 }
 
@@ -43,6 +46,8 @@ pub(crate) struct BackupData {
 pub struct BackupContents {
     pub accounts: usize,
     pub contacts: usize,
+    #[serde(default)]
+    pub groups: usize,
     pub exported_at: i64,
 }
 
@@ -52,6 +57,10 @@ pub struct RestoreReport {
     pub accounts: usize,
     pub contacts_new: usize,
     pub contacts_kept: usize,
+    #[serde(default)]
+    pub groups_new: usize,
+    #[serde(default)]
+    pub groups_kept: usize,
 }
 
 pub fn encrypt_backup(plain: &[u8], password: &str) -> Result<Vec<u8>> {
@@ -113,6 +122,7 @@ pub(crate) fn collect_backup_data(ctx: &Ctx) -> Result<(BackupData, BackupConten
         }
     }
     let contacts = store.all_contacts()?;
+    let groups = store.list_groups()?;
     let exported_at = db::now();
     let data = BackupData {
         app: "mailhub".into(),
@@ -121,11 +131,13 @@ pub(crate) fn collect_backup_data(ctx: &Ctx) -> Result<(BackupData, BackupConten
         accounts,
         secrets,
         contacts,
+        groups,
         settings: store.get_settings()?,
     };
     let contents = BackupContents {
         accounts: data.accounts.len(),
         contacts: data.contacts.len(),
+        groups: data.groups.len(),
         exported_at,
     };
     Ok((data, contents))
@@ -216,12 +228,20 @@ pub(crate) fn restore_backup_data(ctx: &Ctx, sync: &SyncManager, data: BackupDat
             }
         }
     }
-    let mut report = RestoreReport { accounts: 0, contacts_new: 0, contacts_kept: 0 };
+    let mut report = RestoreReport { accounts: 0, contacts_new: 0, contacts_kept: 0, groups_new: 0, groups_kept: 0 };
     for c in data.contacts {
         if store.restore_contact(&c)? {
             report.contacts_new += 1;
         } else {
             report.contacts_kept += 1;
+        }
+    }
+    // 邮件组按名字并集合并：同名的并成员进去，没见过的整组插入；删除不跨设备传播
+    for g in data.groups {
+        if store.restore_group(&g)? {
+            report.groups_new += 1;
+        } else {
+            report.groups_kept += 1;
         }
     }
     report.accounts = store.list_accounts()?.len();
@@ -233,7 +253,7 @@ pub(crate) fn restore_backup_data(ctx: &Ctx, sync: &SyncManager, data: BackupDat
 mod tests {
     use super::*;
     use crate::config::AppPaths;
-    use crate::model::{AccountInput, ContactInput};
+    use crate::model::{AccountInput, ContactInput, GroupMember, MailGroupInput};
     use crate::secret::SecretStore;
     use std::sync::Arc;
 
@@ -291,37 +311,55 @@ mod tests {
             .store
             .upsert_contact(&ContactInput { email: "x@qq.com".into(), name: "小徐".into(), ..Default::default() }, "manual")
             .unwrap();
+        service
+            .save_group(&MailGroupInput {
+                name: "客户".into(),
+                members: vec![GroupMember { email: "x@qq.com".into(), name: "小徐".into() }],
+                ..Default::default()
+            })
+            .unwrap();
 
         let file = tmp.path().join("backup.mailhubbak");
         let contents = service.export_backup_to_file("pw", file.to_str().unwrap()).unwrap();
         assert_eq!(contents.accounts, 2);
         assert_eq!(contents.contacts, 1);
+        assert_eq!(contents.groups, 1);
         assert!(file.metadata().unwrap().len() > 0);
 
         // 密码不对恢复不了
         assert!(service.import_backup_from_file(file.to_str().unwrap(), "wrong").is_err());
 
-        // 全删光再恢复：账号、授权码、通讯录都回来
+        // 全删光再恢复：账号、授权码、通讯录、邮件组都回来
         for id in service.ctx.store.list_accounts().unwrap().iter().map(|a| a.id.clone()) {
             service.delete_account(&id).unwrap();
         }
         let contact = service.ctx.store.contact_by_email("x@qq.com").unwrap().unwrap();
         service.ctx.store.delete_contact(contact.id).unwrap();
+        for g in service.ctx.store.list_groups().unwrap() {
+            service.ctx.store.delete_group(&g.id).unwrap();
+        }
         let report = service.import_backup_from_file(file.to_str().unwrap(), "pw").unwrap();
         assert_eq!(report.accounts, 2);
         assert_eq!(report.contacts_new, 1);
         assert_eq!(report.contacts_kept, 0);
+        assert_eq!(report.groups_new, 1);
         let accounts = service.ctx.store.list_accounts().unwrap();
         assert_eq!(accounts.len(), 2);
         for a in &accounts {
             let secret = service.load_secret(&a.id).unwrap().unwrap();
             assert!(!secret.password.is_empty());
         }
-        // 再恢复一遍：账号不重复，通讯录全部保留本地
+        let group = service.ctx.store.group_by_name("客户").unwrap().unwrap();
+        assert_eq!(group.members.len(), 1);
+        assert_eq!(group.members[0].email, "x@qq.com");
+        // 再恢复一遍：账号不重复，通讯录全部保留本地，邮件组并成员不重复
         let again = service.import_backup_from_file(file.to_str().unwrap(), "pw").unwrap();
         assert_eq!(service.ctx.store.list_accounts().unwrap().len(), 2);
         assert_eq!(again.contacts_kept, 1);
         assert_eq!(again.contacts_new, 0);
+        assert_eq!(again.groups_kept, 1);
+        assert_eq!(again.groups_new, 0);
+        assert_eq!(service.ctx.store.group_by_name("客户").unwrap().unwrap().members.len(), 1);
     }
 
     #[test]

@@ -83,6 +83,26 @@ impl Service {
         Ok(())
     }
 
+    /// 按邮箱批量改标签（AI 分类用）。返回更新数和没找到的邮箱；标签传空串即清除。
+    pub fn tag_contacts(&self, items: &[(String, String)]) -> Result<Value> {
+        let mut updated = 0usize;
+        let mut missing: Vec<String> = Vec::new();
+        for (email, tag) in items {
+            if email.trim().is_empty() {
+                continue;
+            }
+            if self.ctx().store.set_contact_group_by_email(email, tag)? {
+                updated += 1;
+            } else {
+                missing.push(email.trim().to_string());
+            }
+        }
+        if updated > 0 {
+            self.mark_online_dirty();
+        }
+        Ok(json!({ "updated": updated, "missing": missing }))
+    }
+
     /// 写信时收件人输入框的联想
     pub fn suggest_contacts(&self, q: &str, limit: i64) -> Result<Vec<Contact>> {
         self.ctx().store.find_contacts(q, limit)

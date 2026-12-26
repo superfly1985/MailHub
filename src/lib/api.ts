@@ -20,6 +20,8 @@ import type {
   MessageDetail,
   MessagePage,
   MsgFilter,
+  MailGroup,
+  MailGroupInput,
   OnlineRegisterResult,
   OnlineStatus,
   Preset,
@@ -107,6 +109,11 @@ export const api = {
     call<ContactSyncReport>("POST", "contacts/import", { path: path ?? null }),
   exportContacts: (params: { path?: string; include_auto?: boolean } = {}) =>
     call<ContactSyncReport>("POST", "contacts/export", { include_auto: false, ...params }),
+
+  // 邮件组（群发用，参与云端同步）
+  groups: () => call<MailGroup[]>("GET", "groups"),
+  saveGroup: (g: MailGroupInput) => call<MailGroup>("POST", "groups", g),
+  deleteGroup: (id: string) => call<{ ok: true }>("DELETE", `groups/${id}`),
 
   // 统计、设置
   stats: (days: number, accountId?: string) =>

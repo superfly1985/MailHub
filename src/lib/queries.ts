@@ -14,7 +14,7 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 import { toastError, useUi } from "./store";
 import { finishCompose, notifyIfPopout } from "./windows";
-import type { MsgFilter, SendRequest } from "./types";
+import type { MailGroupInput, MsgFilter, SendRequest } from "./types";
 
 export const useAccounts = () => useQuery({ queryKey: ["accounts"], queryFn: api.accounts });
 
@@ -215,6 +215,28 @@ export const useContactGroups = () =>
     },
     staleTime: 60_000,
   });
+
+// ---------- 邮件组 ----------
+
+export const useGroups = () => useQuery({ queryKey: ["groups"], queryFn: api.groups, staleTime: 60_000 });
+
+export const useSaveGroup = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (g: MailGroupInput) => api.saveGroup(g),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["groups"] }),
+    onError: toastError,
+  });
+};
+
+export const useDeleteGroup = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.deleteGroup(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["groups"] }),
+    onError: toastError,
+  });
+};
 
 export const useStats = (days: number, accountId?: string) =>
   useQuery({

@@ -314,6 +314,33 @@ pub struct ContactInput {
     pub group: String,
 }
 
+/// 邮件组（用于群发的收件人集合），和联系人身上的标签（grp 字段）是两回事：
+/// 标签只是联系人的一个属性，邮件组是独立实体、参与云端同步。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GroupMember {
+    pub email: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MailGroup {
+    pub id: String,
+    /// 全局唯一：跨设备合并按名字对上
+    pub name: String,
+    pub members: Vec<GroupMember>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct MailGroupInput {
+    pub id: Option<String>,
+    pub name: String,
+    #[serde(default)]
+    pub members: Vec<GroupMember>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct DraftAttachment {
     pub path: String,

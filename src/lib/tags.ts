@@ -1,0 +1,33 @@
+// 联系人标签的预置建议。只出现在下拉里不占存储，用户输入别的名字就自动成为自定义标签。
+
+export const PRESET_TAGS = ["同事", "客户", "供应商", "家人", "朋友", "订阅"] as const;
+
+/** 预置在前、已用在后，去重；给编辑框的 datalist 用 */
+export function tagOptions(used: string[]): string[] {
+  const seen = new Set(used.map((t) => t.trim()).filter(Boolean));
+  return [...PRESET_TAGS.filter((t) => !seen.has(t)), ...used.filter((t) => t.trim())];
+}
+
+/**
+ * 标签配色：明暗两套都配好的柔色对。同一个标签永远同色（名字哈希取色），
+ * 一眼区分不同标签；没有特意"指定"颜色的入口，改名字就换色，够用。
+ */
+const TAG_COLORS = [
+  "bg-amber-100 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300",
+  "bg-sky-100 text-sky-800 dark:bg-sky-400/15 dark:text-sky-300",
+  "bg-emerald-100 text-emerald-800 dark:bg-emerald-400/15 dark:text-emerald-300",
+  "bg-rose-100 text-rose-800 dark:bg-rose-400/15 dark:text-rose-300",
+  "bg-violet-100 text-violet-800 dark:bg-violet-400/15 dark:text-violet-300",
+  "bg-cyan-100 text-cyan-800 dark:bg-cyan-400/15 dark:text-cyan-300",
+  "bg-orange-100 text-orange-800 dark:bg-orange-400/15 dark:text-orange-300",
+  "bg-fuchsia-100 text-fuchsia-800 dark:bg-fuchsia-400/15 dark:text-fuchsia-300",
+];
+
+export function tagColor(tag: string): string {
+  const t = tag.trim();
+  if (!t) return "bg-surface-2 text-fg-3";
+  let h = 0;
+  for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0;
+  return TAG_COLORS[Math.abs(h) % TAG_COLORS.length];
+}
+

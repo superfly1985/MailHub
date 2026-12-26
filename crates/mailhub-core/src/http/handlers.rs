@@ -115,6 +115,41 @@ pub async fn set_default_account(State(s): State<Arc<Service>>, Json(b): Json<Bo
     ok(json!({ "ok": true }))
 }
 
+/// 按邮箱批量打标签（AI 分类用）
+#[derive(Deserialize)]
+pub struct TagItem {
+    pub email: String,
+    /// 空串表示清除标签
+    #[serde(default)]
+    pub tag: String,
+}
+
+#[derive(Deserialize)]
+pub struct TagBody {
+    #[serde(default)]
+    pub items: Vec<TagItem>,
+}
+
+pub async fn contacts_tag(State(s): State<Arc<Service>>, Json(b): Json<TagBody>) -> Api<Value> {
+    let items: Vec<(String, String)> = b.items.into_iter().map(|i| (i.email, i.tag)).collect();
+    ok(s.tag_contacts(&items)?)
+}
+
+// ---------- 邮件组 ----------
+
+pub async fn groups_list(State(s): State<Arc<Service>>) -> Api<Vec<MailGroup>> {
+    ok(s.list_groups()?)
+}
+
+pub async fn group_save(State(s): State<Arc<Service>>, Json(input): Json<MailGroupInput>) -> Api<MailGroup> {
+    ok(s.save_group(&input)?)
+}
+
+pub async fn group_delete(State(s): State<Arc<Service>>, Path(id): Path<String>) -> Api<Value> {
+    s.delete_group(&id)?;
+    ok(json!({ "ok": true }))
+}
+
 pub async fn test_account(State(s): State<Arc<Service>>, Json(input): Json<AccountInput>) -> Api<AccountTestResult> {
     ok(s.test_account(&input).await?)
 }

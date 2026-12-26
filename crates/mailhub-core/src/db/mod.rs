@@ -13,6 +13,7 @@ mod accounts;
 mod contacts;
 mod drafts;
 mod folders;
+mod groups;
 mod messages;
 mod pending;
 mod stats;
@@ -138,6 +139,20 @@ CREATE TABLE IF NOT EXISTS contacts(
   first_seen INTEGER NOT NULL,
   last_seen  INTEGER NOT NULL,
   enabled    INTEGER NOT NULL DEFAULT 1
+);
+
+-- 邮件组（群发用的收件人集合）。名字唯一：跨设备合并按名字对上
+CREATE TABLE IF NOT EXISTS mail_groups(
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mail_group_members(
+  group_id TEXT NOT NULL REFERENCES mail_groups(id) ON DELETE CASCADE,
+  email    TEXT NOT NULL,
+  name     TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY(group_id, email)
 );
 
 CREATE TABLE IF NOT EXISTS drafts(

@@ -237,6 +237,16 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }
+
+    /// 只改标签，别的不动（AI 批量分类用）。邮箱没见过返回 Ok(false)。
+    /// 传空串表示清除标签。
+    pub fn set_contact_group_by_email(&self, email: &str, group: &str) -> Result<bool> {
+        let n = self.lock().execute(
+            "UPDATE contacts SET grp = ?2 WHERE email = ?1 COLLATE NOCASE",
+            params![email.trim(), group.trim()],
+        )?;
+        Ok(n > 0)
+    }
 }
 
 #[cfg(test)]

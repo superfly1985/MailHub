@@ -752,6 +752,11 @@ fn parse_json(body: &Bytes) -> ApiResult<Value> {
         .map_err(|_| ApiError::config("请求体不是合法的 JSON"))
 }
 
+/// GET /docs：公开的 MCP 使用文档，给 AI 助手抓取用，不需要登录。
+async fn docs_page() -> Html<&'static str> {
+    Html(DOCS_HTML)
+}
+
 /// GET /admin：登录了出控制台，没登录出登录页。页面本身不带数据，数据走 /admin/api/*。
 async fn admin_page(State(s): S, headers: axum::http::HeaderMap) -> Response {
     if admin_session(&s, &headers).is_some() {
@@ -1480,11 +1485,183 @@ loadStats(); loadAccounts(); loadInvites();
 </html>
 "#;
 
+// ---------- 公开文档页 ----------
+
+/// MCP 使用文档，给 AI 助手直接抓取用的：不需要登录，纯静态、不引外部资源。
+/// 内容和仓库 docs/MCP.md 保持一致，两边改要同步。
+const DOCS_HTML: &str = r#"<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MailHub MCP 使用说明</title>
+<style>
+:root { color-scheme: light; }
+* { box-sizing: border-box; margin: 0; }
+body { font-family: system-ui, "Microsoft YaHei", sans-serif; background: #f4f5f7; color: #1f2329; line-height: 1.7; }
+main { max-width: 860px; margin: 0 auto; padding: 40px 24px 80px; }
+h1 { font-size: 26px; margin-bottom: 8px; }
+h2 { font-size: 19px; margin: 36px 0 12px; padding-top: 16px; border-top: 1px solid #e0e2e8; }
+h3 { font-size: 16px; margin: 24px 0 8px; }
+p, li { margin: 6px 0; }
+ul, ol { padding-left: 22px; }
+code { background: #eef0f3; border-radius: 4px; padding: 1px 6px; font-size: 0.92em; font-family: Consolas, monospace; }
+pre { background: #1f2329; color: #e8eaed; border-radius: 8px; padding: 14px 16px; overflow-x: auto; margin: 10px 0; }
+pre code { background: none; color: inherit; padding: 0; }
+table { border-collapse: collapse; width: 100%; margin: 10px 0; }
+th, td { border: 1px solid #e0e2e8; padding: 6px 10px; text-align: left; vertical-align: top; font-size: 14px; }
+th { background: #eef0f3; }
+.meta { color: #646a73; font-size: 13px; margin-bottom: 24px; }
+</style>
+</head>
+<body>
+<main>
+<h1>MailHub MCP 使用说明</h1>
+<p class="meta">MailHub 是 Windows 本机邮件客户端。本页写给 AI 助手看：接入 MCP 后可以做什么、每个工具怎么传参。</p>
+
+<h2>是什么与数据边界</h2>
+<p>MailHub 自带一个 MCP 服务（<code>mailhub-mcp</code>），AI 助手接入后可以：列邮件、搜邮件、读信、发信、标记/移动/删除、管理联系人和邮件组、看统计、立即同步、管理云端备份。</p>
+<p><strong>数据边界</strong>：MCP 只连本机回环地址（127.0.0.1）上的 MailHub，邮件数据不出这台电脑。邮箱授权码始终留在 MailHub 里，不会暴露给 AI 助手。发送、标记、删除等操作会同步到邮箱服务器，其余操作都只动本地数据库。</p>
+
+<h2>安装</h2>
+<ol>
+<li>安装并打开 MailHub（安装后路径一般是 <code>C:\Users\&lt;用户名&gt;\AppData\Local\MailHub\</code>）。</li>
+<li>把下面的配置加到 AI 助手的 MCP 设置里：</li>
+</ol>
+<pre><code>{
+  "mcpServers": {
+    "mailhub": { "command": "C:\\Users\\&lt;用户名&gt;\\AppData\\Local\\MailHub\\bin\\mailhub-mcp.exe" }
+  }
+}</code></pre>
+<ul>
+<li>MailHub 没开也没关系，助手第一次调用工具时会自动把它拉起来（后台运行，不弹窗），最小化到托盘即可。</li>
+<li>账号要先在 MailHub 里添加好（填邮箱 + 授权码）。</li>
+<li>本地只搜得到已同步下来的邮件，要最新邮件先调 <code>mail_sync</code>。</li>
+<li><code>mailhub-mcp</code> 读 MailHub 数据目录 <code>runtime.json</code> 里的端口和令牌来回环地址通信，令牌每次启动随机生成，不要外传。</li>
+</ul>
+
+<h2>工具总览（12 个）</h2>
+<table>
+<tr><th>工具</th><th>用途</th></tr>
+<tr><td><code>mail_accounts</code></td><td>列出邮箱账号、连接状态、未读数、文件夹（拿 account_id / folder_id）</td></tr>
+<tr><td><code>mail_list</code></td><td>按文件夹列邮件，最新在前</td></tr>
+<tr><td><code>mail_search</code></td><td>全文搜索，支持 from: to: after: 等写法</td></tr>
+<tr><td><code>mail_read</code></td><td>读一封邮件的正文和附件列表（不会标成已读）</td></tr>
+<tr><td><code>mail_manage</code></td><td>标已读/未读、星标、移动、删除、下载完整正文</td></tr>
+<tr><td><code>mail_send</code></td><td>发邮件，支持 to/cc/bcc、附件、回复串会话</td></tr>
+<tr><td><code>mail_contacts</code></td><td>联系人增删改查、批量打标签、导入导出</td></tr>
+<tr><td><code>mail_groups</code></td><td>邮件组（群发收件人集合）的新建/更新/删除/列出</td></tr>
+<tr><td><code>mail_stats</code></td><td>收发统计、活跃时段、来往最多的人</td></tr>
+<tr><td><code>mail_sync</code></td><td>立即同步、查看同步状态</td></tr>
+<tr><td><code>mail_save_attachment</code></td><td>把附件存成本地文件</td></tr>
+<tr><td><code>mail_backup</code></td><td>云端备份账号：注册/登录/上传/恢复</td></tr>
+</table>
+<p>不指定 <code>account_id</code> 时都用默认账号。</p>
+
+<h2>常用工作流</h2>
+<h3>找邮件并读</h3>
+<pre><code>mail_sync {}
+mail_search { "query": "from:张三 发票 after:7d" }
+mail_read   { "id": 123 }</code></pre>
+<h3>回复（自动带 In-Reply-To/References，客户端能串成会话）</h3>
+<pre><code>mail_send { "reply_to": 123, "text": "收到了，明天给你。" }</code></pre>
+<h3>发新邮件</h3>
+<pre><code>mail_send { "to": ["李四 &lt;lisi@x.com&gt;"], "cc": ["wang@x.com"],
+            "subject": "合同", "text": "见附件。",
+            "attachments": ["D:/docs/合同.pdf"] }</code></pre>
+<h3>群发</h3>
+<p>先用 <code>mail_groups</code> 建组，再按组发（群发时把收件人放进密送可以互不见地址）：</p>
+<pre><code>mail_groups { "action": "save", "name": "客户",
+              "members": [{ "email": "a@x.com", "name": "阿一" }] }
+mail_groups { "action": "list" }
+mail_send   { "bcc": ["a@x.com", "b@x.com"], "subject": "通知", "text": "..." }</code></pre>
+<h3>联系人分类</h3>
+<p>标签建议用预置：同事/客户/供应商/家人/朋友/订阅。</p>
+<pre><code>mail_contacts { "action": "tag",
+                "contacts": [{ "email": "a@x.com", "tag": "客户" }] }</code></pre>
+
+<h2>工具参数速查</h2>
+<h3>mail_accounts</h3>
+<p>无参数。返回每个账号的 <code>id</code>、邮箱、连接状态、未读数和文件夹列表（文件夹含 <code>id</code> 和显示名）。其它工具要用的 <code>account_id</code>、<code>folder_id</code> 都从这里拿。</p>
+
+<h3>mail_list</h3>
+<table>
+<tr><th>参数</th><th>说明</th></tr>
+<tr><td><code>role</code></td><td>inbox 收件箱（默认）/ sent / drafts / trash / junk / archive / all</td></tr>
+<tr><td><code>account_id</code></td><td>只看这个账号</td></tr>
+<tr><td><code>folder_id</code></td><td>指定文件夹（和 role 二选一）</td></tr>
+<tr><td><code>unread_only</code> / <code>starred_only</code> / <code>attachments_only</code></td><td>过滤开关</td></tr>
+<tr><td><code>limit</code> / <code>offset</code></td><td>翻页，默认 20，最多 100</td></tr>
+</table>
+
+<h3>mail_search</h3>
+<p><code>query</code> 支持的写法：<code>from:</code> <code>to:</code> <code>subject:</code> <code>is:unread</code> <code>is:read</code> <code>is:starred</code> <code>has:attachment</code> <code>after:3d</code>（最近 3 天，也支持 <code>after:2026-01-01</code>）<code>before:</code> <code>account:</code> <code>folder:</code>；其余文字全文匹配，中文按字命中，不用分词。例：<code>from:张三 发票 after:7d</code>。</p>
+
+<h3>mail_read</h3>
+<table>
+<tr><th>参数</th><th>说明</th></tr>
+<tr><td><code>id</code></td><td>邮件 id（必填）</td></tr>
+<tr><td><code>max_chars</code></td><td>正文最多返回多少字符，默认 20000</td></tr>
+<tr><td><code>include_html</code></td><td>是否返回 HTML 原文，默认 false</td></tr>
+</table>
+<p>返回主题、发件人、时间、正文和 <code>attachments[]</code>（每个附件有 <code>id</code>、文件名、大小）。</p>
+
+<h3>mail_manage</h3>
+<table>
+<tr><th>参数</th><th>说明</th></tr>
+<tr><td><code>action</code></td><td><code>mark_read</code> <code>mark_unread</code> <code>star</code> <code>unstar</code> <code>delete</code>（移到已删除）<code>delete_forever</code>（彻底删，不可恢复）<code>move</code> <code>fetch_full</code>（下载完整正文和附件）</td></tr>
+<tr><td><code>ids</code></td><td>邮件 id 列表；move 时必须属于同一个账号</td></tr>
+<tr><td><code>to_folder_id</code> / <code>to</code></td><td>move 的目标，二选一（<code>to</code> 可以填角色名或文件夹显示名）</td></tr>
+</table>
+
+<h3>mail_send</h3>
+<table>
+<tr><th>参数</th><th>说明</th></tr>
+<tr><td><code>to</code> / <code>cc</code> / <code>bcc</code></td><td>收件人列表，每项 <code>a@b.com</code> 或 <code>张三 &lt;a@b.com&gt;</code>；回复时可省略 to</td></tr>
+<tr><td><code>subject</code></td><td>回复时不填 = 自动 "Re: 原主题"</td></tr>
+<tr><td><code>text</code> / <code>html</code></td><td>只给 text 会自动生成对应 HTML；两个都给则互为备选</td></tr>
+<tr><td><code>attachments</code></td><td>附件本地路径列表</td></tr>
+<tr><td><code>account_id</code></td><td>用哪个账号发，不填 = 默认账号</td></tr>
+<tr><td><code>reply_to</code></td><td>回复哪封（邮件 id）</td></tr>
+</table>
+
+<h3>mail_contacts</h3>
+<p><code>action</code>：<code>list</code>（可按 <code>search</code> 关键字、<code>source</code> 过滤）| <code>get</code> | <code>add</code>（同邮箱已存在则更新）| <code>update</code> | <code>delete</code> | <code>tag</code>（<code>contacts</code> 传 <code>[{email, tag}]</code> 批量打标签，空串清除）| <code>promote</code>（自动收集转正式）| <code>enable</code> / <code>disable</code>（停用后写信联想不再带出）| <code>counts</code> | <code>import</code> / <code>export</code>（外部 JSON 通讯录文件）。</p>
+
+<h3>mail_groups</h3>
+<p><code>action</code>：<code>list</code>（含成员，群发前用它拿收件人名单）| <code>save</code>（传 <code>id</code> 更新、不传新建；组名全局唯一，成员 <code>[{email, name}]</code>，非法/重复邮箱自动丢弃）| <code>delete</code>。</p>
+<p>邮件组随云端备份在多台电脑间同步：同名组合并成员（并集），删除不跨设备传播。</p>
+
+<h3>mail_stats</h3>
+<p><code>days</code>（默认 30）+ <code>account_id</code>。返回收发件数量、活跃时段、来往最多的人等。</p>
+
+<h3>mail_sync</h3>
+<p><code>account_id</code> 可选。触发一次立即同步并返回各账号同步状态。</p>
+
+<h3>mail_save_attachment</h3>
+<p><code>attachment_id</code>（来自 <code>mail_read</code> 的 <code>attachments[].id</code>）+ <code>path</code>（目录用原文件名，或完整文件路径；不填存到 MailHub 附件目录）。返回保存后的文件路径。</p>
+
+<h3>mail_backup</h3>
+<p><code>action</code>：<code>status</code>（登录和同步状态）| <code>register</code>（注册云端账号并开始备份）| <code>login</code>（换电脑后在本机登录已有账号）| <code>logout</code> | <code>upload</code>（立即上传）| <code>restore</code>（把服务器备份恢复到本机）| <code>change_password</code> | <code>unlink</code>（删除云端账号）。</p>
+<p>备份是零知识的：服务器只存密文，密码不出本机。恢复时本机已有的数据按邮箱对账号合并、通讯录取并集，不会覆盖丢失。</p>
+
+<h2>安全与隐私</h2>
+<ul>
+<li>MCP 与 MailHub 之间只在 <code>127.0.0.1</code> 通信，带启动时随机生成的令牌；令牌和授权码都不要写进日志或对话。</li>
+<li><code>mail_send</code> 会真实发出邮件，AI 助手发信前建议向用户确认收件人和内容。</li>
+<li><code>mail_manage</code> 的 <code>delete_forever</code> 不可恢复，删除类操作同样建议先确认。</li>
+</ul>
+</main>
+</body>
+</html>
+"#;
+
 // ---------- 路由 ----------
 
 fn router(svc: Arc<Svc>) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route("/docs", get(docs_page))
         .route("/v1/register", post(register))
         .route("/v1/login", post(login))
         .route("/v1/login/params", get(login_params))

@@ -242,7 +242,7 @@ impl MailTools {
 
     #[tool(
         name = "mail_contacts",
-        description = "本地通讯录：查联系人、增删改、和外部通讯录文件互相同步（import / export）。写信前用它把名字换成邮箱地址。",
+        description = "本地通讯录：查联系人、增删改、按邮箱批量打标签（tag，标签建议用预置：同事/客户/供应商/家人/朋友/订阅）、和外部通讯录文件互相同步（import / export）。写信前用它把名字换成邮箱地址；分类时先 list 拿到名单，再 tag 批量回写。",
         annotations(destructive_hint = true)
     )]
     async fn contacts(&self, Parameters(a): Parameters<ContactArgs>) -> Result<String, ErrorData> {
@@ -294,6 +294,26 @@ impl MailTools {
                 self.hub.delete(&format!("/contacts/{id}")).await?;
                 Ok(fmt::to_text(&json!({ "ok": true, "deleted_id": id })))
             }
+            // AI 批量分类：只动标签，别的字段不碰。标签空串 = 清除
+            "tag" => {
+                let items: Vec<Value> = a
+                    .contacts
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|c| c.get("email").and_then(|v| v.as_str()).is_some())
+                    .map(|c| {
+                        json!({
+                            "email": c["email"],
+                            "tag": c.get("tag").and_then(|v| v.as_str()).unwrap_or(""),
+                        })
+                    })
+                    .collect();
+                if items.is_empty() {
+                    return Err(invalid("tag 需要 contacts：[{email, tag}]，标签传空串表示清除"));
+                }
+                let report = self.hub.post("/contacts/tag", Some(&json!({ "items": items }))).await?;
+                Ok(fmt::to_text(&report))
+            }
             "promote" => {
                 let id = a.id.ok_or_else(|| invalid("promote 需要 id"))?;
                 self.hub.post("/contacts/promote", Some(&json!({ "id": id }))).await?;
@@ -323,9 +343,44 @@ impl MailTools {
             }
             other => {
                 return Err(invalid(format!(
-                    "不认识的操作 {other}。可用：list、get、add、update、delete、promote、enable、disable、counts、import、export"
+                    "不认识的操作 {other}。可用：list、get、add、update、delete、tag、promote、enable、disable、counts、import、export"
                 )));
             }
+        }
+    }
+
+    #[tool(
+        name = "mail_groups",
+        description = "邮件组（群发用的收件人集合，跨设备同步）：列出、新建/更新、删除。群发时先 list 拿到成员名单，再用 mail_send 把成员放进收件人。",
+        annotations(destructive_hint = true)
+    )]
+    async fn groups(&self, Parameters(a): Parameters<GroupArgs>) -> Result<String, ErrorData> {
+        match a.action.trim().to_ascii_lowercase().as_str() {
+            "list" => Ok(fmt::to_text(&json!({ "groups": self.hub.get("/groups").await? }))),
+            "save" => {
+                let name = a
+                    .name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| invalid("save 需要 name"))?;
+                // 邮箱非法的成员直接丢掉，接口那边还会按邮箱去重
+                let members: Vec<Value> = a
+                    .members
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|m| m.get("email").and_then(|v| v.as_str()).map(|e| e.contains('@')).unwrap_or(false))
+                    .collect();
+                let body = json!({ "id": a.id, "name": name, "members": members });
+                let saved = self.hub.post("/groups", Some(&body)).await?;
+                Ok(fmt::to_text(&json!({ "ok": true, "group": saved })))
+            }
+            "delete" => {
+                let id = a.id.ok_or_else(|| invalid("delete 需要 id"))?;
+                self.hub.delete(&format!("/groups/{id}")).await?;
+                Ok(fmt::to_text(&json!({ "ok": true, "deleted_id": id })))
+            }
+            other => Err(invalid(format!("不认识的操作 {other}。可用：list、save、delete"))),
         }
     }
 
