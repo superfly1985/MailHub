@@ -267,8 +267,11 @@ function RemoteImages({ d }: { d: MessageDetail }) {
     <div className="flex items-center gap-3 border-b border-[#e2e4e8] bg-[#f7f8fa] px-4 py-2 text-[0.929rem] text-[#5b616b]">
       <Image className="h-4 w-4 shrink-0" />
       <span className="flex-1">为保护隐私，没有自动加载远程图片</span>
+      {/* 这条坐在浅色的邮件卡片上（卡片和正文不随主题翻暗），secondary 按钮会
+          在深色模式下变成"深底灰字"浮在白条上，所以这里固定用主操作样式 */}
       <Button
         size="sm"
+        variant="primary"
         onClick={() => {
           remoteOk.add(d.id);
           force((n) => n + 1);
