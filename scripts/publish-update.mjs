@@ -103,7 +103,11 @@ for (const f of [setup, setupSig]) if (!fs.existsSync(f)) die(`构建产物缺�
 const conf = JSON.parse(fs.readFileSync(CONF, "utf8"));
 const pubkeyFile = path.join(os.tmpdir(), `mailhub-pubkey-${version}.txt`);
 fs.writeFileSync(pubkeyFile, conf.plugins.updater.pubkey);
-const vr = spawnSync("pnpm", ["tauri", "signer", "verify", setup, "-k", pubkeyFile], { cwd: ROOT, shell: true, encoding: "utf8" });
+// CLI 没有 verify 子命令，用本仓库的 node 实现（先拿官方工具签的样例自证过）
+const vr = spawnSync("node", [path.join(ROOT, "scripts", "verify-update-sig.mjs"), pubkeyFile, setup, setupSig], {
+  cwd: ROOT,
+  encoding: "utf8",
+});
 if (vr.status !== 0) die(`验签失败，更新包不可用：\n${vr.stderr || vr.stdout}`);
 console.log("签名验证通过");
 
