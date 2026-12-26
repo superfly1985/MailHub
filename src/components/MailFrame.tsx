@@ -4,7 +4,6 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { loadPref, savePref } from "../lib/prefs";
 import { useUi } from "../lib/store";
 import type { Addr } from "../lib/types";
 
@@ -92,10 +91,6 @@ export function MailFrame({ html, remote }: { html: string; remote: boolean }) {
   const [height, setHeight] = useState(80);
   const doc = useMemo(() => buildDoc(html, remote), [html, remote]);
   const openCompose = useUi((s) => s.openCompose);
-  // Ctrl+滚轮调的正文倍率，记住上次的值；所有窗口共用
-  const [zoom, setZoom] = useState(() => loadPref("body-zoom", 1));
-  const zoomRef = useRef(zoom);
-  zoomRef.current = zoom;
 
   useEffect(() => {
     const frame = ref.current;
@@ -117,20 +112,6 @@ export function MailFrame({ html, remote }: { html: string; remote: boolean }) {
         void openUrl(href);
       }
     };
-    // Ctrl+滚轮调正文大小；滚轮在 iframe 里，父页面收不到，得挂在 iframe 文档上
-    const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return;
-      e.preventDefault();
-      const next = Math.min(2.4, Math.max(0.6, zoomRef.current * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
-      const rounded = Math.round(next * 100) / 100;
-      setZoom(rounded);
-      savePref("body-zoom", rounded);
-    };
-    // 倍率直接改 iframe 的根字号，不用重建文档（重建会闪一下）
-    const applyZoom = () => {
-      const root = frame.contentDocument?.documentElement;
-      if (root) root.style.fontSize = `${Math.round(14 * zoomRef.current * 10) / 10}px`;
-    };
     // 每次换正文 iframe 都会重新加载文档，监听要跟着重挂
     const onLoad = () => {
       const d = frame.contentDocument;
@@ -141,23 +122,14 @@ export function MailFrame({ html, remote }: { html: string; remote: boolean }) {
       if (d.documentElement) observer.observe(d.documentElement);
       d.querySelectorAll("img").forEach((img) => img.addEventListener("load", fit));
       d.addEventListener("click", onClick);
-      d.addEventListener("wheel", onWheel, { passive: false });
-      applyZoom();
     };
     frame.addEventListener("load", onLoad);
     return () => {
       frame.removeEventListener("load", onLoad);
       observer?.disconnect();
       frame.contentDocument?.removeEventListener("click", onClick);
-      frame.contentDocument?.removeEventListener("wheel", onWheel);
     };
   }, [doc, openCompose]);
-
-  // 倍率变了直接改根字号
-  useEffect(() => {
-    const root = ref.current?.contentDocument?.documentElement;
-    if (root) root.style.fontSize = `${Math.round(14 * zoom * 10) / 10}px`;
-  }, [zoom, doc]);
 
   return (
     <iframe

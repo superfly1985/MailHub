@@ -34,20 +34,8 @@ import { toastError, useUi, type ComposePrefill, type QuickFilter } from "../lib
 import { openReaderWindow } from "../lib/windows";
 import type { Draft, Folder as FolderT, MessageDetail, MessageSummary } from "../lib/types";
 
-/** 行高跟着根字号走（窗口宽了字号大，行也高一点），不然虚拟滚动会对不齐 */
-function useRowHeight() {
-  const calc = () => {
-    const fs = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 14;
-    return Math.round(68 * (fs / 14));
-  };
-  const [h, setH] = useState(calc);
-  useEffect(() => {
-    const on = () => setH(calc());
-    window.addEventListener("resize", on);
-    return () => window.removeEventListener("resize", on);
-  }, []);
-  return h;
-}
+/** 行高初值：三行文字加内边距的自然高度。只是给未渲染区域的滚动条一个估计，实际高度渲染后逐行实测 */
+const ROW_HEIGHT_ESTIMATE = 81;
 
 const FILTERS: { key: QuickFilter; label: string }[] = [
   { key: "all", label: "全部" },
@@ -151,7 +139,6 @@ function MessageRows() {
   const accounts = useAccounts();
   const { remove } = useMailActions();
   const showAccount = scope === "all" && (accounts.data?.length ?? 0) > 1;
-  const rowHeight = useRowHeight();
 
   // 右键菜单：一条列表同时只开一个；"移动到"的文件夹列表懒加载
   const [menu, setMenu] = useState<{ x: number; y: number; m: MessageSummary; folders: FolderT[] | null } | null>(null);
@@ -173,7 +160,9 @@ function MessageRows() {
   const virtualizer = useVirtualizer({
     count: messages.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => rowHeight,
+    estimateSize: () => ROW_HEIGHT_ESTIMATE,
+    // 高度缓存按邮件 id 对齐：列表刷新（已读、星标）后各行实测高度不串位
+    getItemKey: (i) => messages[i].id,
     overscan: 10,
   });
 
@@ -246,7 +235,9 @@ function MessageRows() {
           return (
             <div
               key={m.id}
-              style={{ position: "absolute", top: 0, left: 0, width: "100%", height: rowHeight, transform: `translateY(${v.start}px)` }}
+              data-index={v.index}
+              ref={virtualizer.measureElement}
+              style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${v.start}px)` }}
               onContextMenu={(e) => openMenu(e, m)}
             >
               <MessageRow message={m} selected={m.id === selectedId} showAccount={showAccount} onSelect={() => select(m.id)} onOpenWindow={() => openReaderWindow(m.id)} />

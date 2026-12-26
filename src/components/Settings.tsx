@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
-import { Archive, ArchiveRestore, CloudDownload, CloudOff, CloudUpload, FolderInput, KeyRound, Pencil, Plus, Settings, ShieldCheck, Trash, TriangleAlert, Users } from "lucide-react";
+import { Archive, ArchiveRestore, CloudDownload, CloudOff, CloudUpload, FolderInput, FolderPlus, KeyRound, Pencil, Plus, Settings, ShieldCheck, Trash, TriangleAlert, Users } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { AccountForm } from "./AccountForm";
@@ -216,11 +216,15 @@ function DataInfo() {
   );
 }
 
-/** 选完目录后的二次确认：搬历史数据，还是从空白开始 */
+/** 选完目录后的二次确认：搬历史数据，还是从空白开始。先选方式，点确认才动手 */
 function MigrateModal({ dir, sizeBytes, onClose }: { dir: string; sizeBytes: number; onClose: () => void }) {
-  const apply = async (migrate: boolean) => {
+  const [choice, setChoice] = useState<"migrate" | "fresh">("migrate");
+  const [busy, setBusy] = useState(false);
+
+  const apply = async () => {
+    setBusy(true);
     try {
-      await api.setStorageDir(dir, migrate);
+      await api.setStorageDir(dir, choice === "migrate");
       onClose();
       const yes = await ask("存储位置已保存。重启 MailHub 后完成迁移并生效，现在重启吗？", {
         title: "重启生效",
@@ -230,40 +234,97 @@ function MigrateModal({ dir, sizeBytes, onClose }: { dir: string; sizeBytes: num
       if (yes) await system.restart();
     } catch (e) {
       toastError(e);
+    } finally {
+      setBusy(false);
     }
   };
 
   return (
-    <Modal open onClose={onClose} title="更改存储位置" width="max-w-lg">
-      <div className="space-y-4 text-[0.929rem] leading-relaxed">
-        <div>
-          新目录：<span className="select-text break-all font-medium">{dir}</span>
+    <Modal
+      open
+      onClose={onClose}
+      title="更改存储位置"
+      width="max-w-lg"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            取消
+          </Button>
+          <Button variant="primary" disabled={busy} onClick={() => void apply()}>
+            确认更改
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4 p-5 text-sm">
+        <Field label="新目录">
+          <div className="select-text rounded-md border border-line bg-surface-2/60 px-3 py-2 break-all leading-relaxed">{dir}</div>
+        </Field>
+
+        <div className="rounded-md bg-accent-soft px-3 py-2 text-accent-fg">
+          现有数据约 {fmtBytes(sizeBytes)}（邮件原文、索引、附件、通讯录）。选一个处理方式：
         </div>
-        <div className="text-fg-2">本地现有数据约 {fmtBytes(sizeBytes)}（邮件原文、索引、附件、通讯录）。</div>
-        <div className="space-y-2">
-          <button
-            type="button"
-            onClick={() => void apply(true)}
-            className="block w-full rounded-lg border border-line bg-surface p-3 text-left transition-colors hover:border-accent"
-          >
-            <span className="font-medium">迁移历史数据（推荐）</span>
-            <span className="mt-0.5 block text-xs text-fg-3">
-              重启后自动把现有数据搬过去，搬到一半断了下次启动会接着搬。同一块盘上瞬间完成。
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void apply(false)}
-            className="block w-full rounded-lg border border-line bg-surface p-3 text-left transition-colors hover:border-accent"
-          >
-            <span className="font-medium">空目录重新开始</span>
-            <span className="mt-0.5 block text-xs text-fg-3">
-              旧目录的数据原样保留，新目录里没有账号，需要重新添加或从备份恢复。
-            </span>
-          </button>
+
+        <div className="space-y-2.5">
+          <OptionCard
+            icon={<FolderInput className="h-4.5 w-4.5" />}
+            title="迁移历史数据（推荐）"
+            desc="重启后自动把现有数据整体搬过去，搬到一半断了下次启动会接着搬；同一块盘上瞬间完成。账号、设置原样保留。"
+            selected={choice === "migrate"}
+            onClick={() => setChoice("migrate")}
+          />
+          <OptionCard
+            icon={<FolderPlus className="h-4.5 w-4.5" />}
+            title="空目录重新开始"
+            desc="旧目录的数据原样保留，新目录是空的：需要重新添加邮箱账号，或从备份文件恢复。"
+            selected={choice === "fresh"}
+            onClick={() => setChoice("fresh")}
+          />
         </div>
       </div>
     </Modal>
+  );
+}
+
+function OptionCard({
+  icon,
+  title,
+  desc,
+  selected,
+  onClick,
+}: {
+  icon: ReactNode;
+  title: string;
+  desc: string;
+  selected: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      onClick={onClick}
+      className={cn(
+        "flex w-full items-start gap-3 rounded-lg border p-3.5 text-left transition-colors",
+        selected ? "border-accent bg-accent-soft/40 ring-2 ring-accent/25" : "border-line bg-surface hover:border-accent/60",
+      )}
+    >
+      <span
+        className={cn(
+          "flex h-9 w-9 shrink-0 items-center justify-center rounded-md",
+          selected ? "bg-accent text-white" : "bg-surface-2 text-fg-2",
+        )}
+      >
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium">{title}</span>
+        <span className="mt-1 block text-xs leading-relaxed text-fg-3">{desc}</span>
+      </span>
+      <span className={cn("mt-1.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2", selected ? "border-accent" : "border-fg-3/50")}>
+        {selected && <span className="h-2 w-2 rounded-full bg-accent" />}
+      </span>
+    </button>
   );
 }
 

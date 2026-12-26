@@ -1,29 +1,42 @@
-// 独立窗口的根：写信窗口、阅读窗口。main.tsx 按 ?w= 参数决定渲染 App 还是这里。
+// 独立窗口的根：写信窗口、阅读窗口。main.tsx 按窗口标签决定渲染 App 还是这里。
 
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { CircleX, Mail } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ComposeWindow } from "./components/Compose";
 import { FullMessage } from "./components/ReadingPane";
 import { EmptyState, Spinner } from "./components/ui";
 import { useMailActions, useMessage, useSettings } from "./lib/queries";
-import { loadPref, removePref } from "./lib/prefs";
 import type { ComposePrefill } from "./lib/store";
+import { takeComposePrefill } from "./lib/windows";
 
-export function PopoutRoot({ role }: { role: { kind: "compose" | "reader"; arg: string } }) {
-  if (role.kind === "compose") return <ComposePopout seq={role.arg} />;
-  return <ReaderPopout id={Number(role.arg)} />;
+export function PopoutRoot({ role }: { role: { kind: "compose"; seq: string } | { kind: "reader"; id: number } }) {
+  if (role.kind === "compose") return <ComposePopout />;
+  return <ReaderPopout id={role.id} />;
 }
 
-/** 写信窗口：启动时从 localStorage 取这次要写的内容 */
-function ComposePopout({ seq }: { seq: string }) {
-  const [prefill] = useState<ComposePrefill | null>(() => {
-    const key = `mailhub:compose-prefill-${seq}`;
-    const p = loadPref<ComposePrefill | null>(key, null);
-    removePref(key);
-    return p;
-  });
+/** 写信窗口：开窗时 Rust 把这次要写的内容存好了，按自己的标签来取 */
+function ComposePopout() {
+  const [prefill, setPrefill] = useState<ComposePrefill | null | undefined>(undefined);
+  const asked = useRef(false);
+
+  useEffect(() => {
+    // StrictMode 下 effect 会跑两遍，取一次就够（取的内容不销毁，两遍拿到的是同一份）
+    if (asked.current) return;
+    asked.current = true;
+    void takeComposePrefill()
+      .then(setPrefill)
+      .catch(() => setPrefill(null));
+  }, []);
+
+  if (prefill === undefined) {
+    return (
+      <div className="flex h-full items-center justify-center text-fg-3">
+        <Spinner className="h-5 w-5" />
+      </div>
+    );
+  }
   if (!prefill) {
     return <EmptyState icon={<Mail />} title="拿不到这次要写的内容" hint="关掉这个窗口，从主界面重新点写信" />;
   }

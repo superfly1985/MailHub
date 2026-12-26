@@ -47,6 +47,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::api,
             commands::open_window,
+            commands::take_compose_prefill,
             commands::open_attachment,
             commands::show_in_folder,
             commands::pick_attachments,

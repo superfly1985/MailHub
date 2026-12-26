@@ -2,7 +2,9 @@
 //! 界面、脚本、agent 看到的行为完全一致。只有系统相关的操作（打开附件、退出）单独写命令。
 
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::Mutex;
 use tauri::{AppHandle, Manager, Runtime, State};
 use tauri_plugin_autostart::ManagerExt;
 
@@ -156,10 +158,15 @@ pub fn restart_app(app: AppHandle) {
     app.restart();
 }
 
-/// 打开独立窗口：写信、阅读。界面通过 `?w=` 查询参数知道自己是哪种窗口。
+/// 打开独立窗口：写信、阅读。窗口自己的角色由窗口标签决定（compose-* / reader-*）。
 /// 已存在就拿到前台，不重复开。
 #[tauri::command]
-pub async fn open_window(app: AppHandle, kind: String, arg: Option<String>) -> Result<(), ApiFailure> {
+pub async fn open_window(
+    app: AppHandle,
+    kind: String,
+    arg: Option<String>,
+    prefill: Option<Value>,
+) -> Result<(), ApiFailure> {
     use tauri::{WebviewUrl, WebviewWindowBuilder};
 
     let arg = arg.unwrap_or_default();
@@ -169,6 +176,14 @@ pub async fn open_window(app: AppHandle, kind: String, arg: Option<String>) -> R
         "reader" => (format!("reader-{arg}"), "邮件阅读", format!("index.html?w=reader&arg={arg}"), 940.0, 680.0),
         _ => return Err(ApiFailure::new("config", format!("未知窗口类型 {kind}"))),
     };
+    // 开窗前把写信内容存进内存表，写信窗口按自己的标签来取。
+    // 不走 URL 或 localStorage：跨窗口传大块 JSON，这两条路都不可靠。
+    if kind == "compose" {
+        compose_prefills()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(label.clone(), prefill.unwrap_or_default());
+    }
     if let Some(win) = app.get_webview_window(&label) {
         let _ = win.unminimize();
         let _ = win.show();
@@ -182,6 +197,24 @@ pub async fn open_window(app: AppHandle, kind: String, arg: Option<String>) -> R
         .build()
         .map_err(|e| ApiFailure::new("general", format!("打开窗口失败: {e}")))?;
     Ok(())
+}
+
+static COMPOSE_PREFILLS: std::sync::OnceLock<Mutex<HashMap<String, Value>>> = std::sync::OnceLock::new();
+
+fn compose_prefills() -> &'static Mutex<HashMap<String, Value>> {
+    COMPOSE_PREFILLS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 写信窗口启动时取自己那份写信内容（按窗口标签）。
+/// 包一层 { prefill: ... }：空白新邮件的内容本来就是空对象，不能用"空"判断"没拿到"。
+#[tauri::command]
+pub fn take_compose_prefill(window: tauri::WebviewWindow) -> Value {
+    let stored = compose_prefills()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(window.label())
+        .cloned();
+    json!({ "prefill": stored })
 }
 
 #[derive(Serialize)]

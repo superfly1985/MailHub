@@ -47,7 +47,18 @@ export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
   const [linking, setLinking] = useState(false);
   const [linkUrl, setLinkUrl] = useState("");
   const [dragging, setDragging] = useState(false);
-  const dirty = useRef(false);
+  // 回复、转发、改旧草稿时开窗就带着内容，切出去就该存草稿，不用等用户再动一下
+  const dirty = useRef(
+    Boolean(
+      d ||
+        prefill.subject?.trim() ||
+        prefill.html?.trim() ||
+        prefill.to?.length ||
+        prefill.cc?.length ||
+        prefill.bcc?.length ||
+        prefill.attachments?.length,
+    ),
+  );
   const editorRef = useRef<HTMLDivElement>(null);
   const meta = useRef({
     inReplyTo: d?.in_reply_to ?? prefill.inReplyTo ?? null,
@@ -80,8 +91,20 @@ export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
   }, [subject]);
 
   const bodyHtml = () => editorRef.current?.innerHTML ?? "";
-  const isEmpty = () =>
-    to.length === 0 && cc.length === 0 && bcc.length === 0 && !subject.trim() && !htmlToText(bodyHtml()).trim() && attachments.length === 0;
+  // 自动保存跑在首帧的定时器闭包里，读不到后来的 state，一律从 latest 取实时值
+  const latest = useRef({ to, cc, bcc, subject, attachments, draftId, resolvedAccount });
+  latest.current = { to, cc, bcc, subject, attachments, draftId, resolvedAccount };
+  const isEmpty = () => {
+    const cur = latest.current;
+    return (
+      cur.to.length === 0 &&
+      cur.cc.length === 0 &&
+      cur.bcc.length === 0 &&
+      !cur.subject.trim() &&
+      !htmlToText(bodyHtml()).trim() &&
+      cur.attachments.length === 0
+    );
+  };
   const markDirty = () => {
     dirty.current = true;
   };
@@ -119,18 +142,19 @@ export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
 
   // 自动存草稿
   const saveDraft = async (silent = true) => {
-    if (!resolvedAccount || isEmpty()) return null;
+    const cur = latest.current;
+    if (!cur.resolvedAccount || isEmpty()) return null;
     const html = bodyHtml();
     const draft: Draft = {
-      id: draftId,
-      account_id: resolvedAccount,
-      to,
-      cc,
-      bcc,
-      subject,
+      id: cur.draftId,
+      account_id: cur.resolvedAccount,
+      to: cur.to,
+      cc: cur.cc,
+      bcc: cur.bcc,
+      subject: cur.subject,
       body_html: html,
       body_text: htmlToText(html),
-      attachments,
+      attachments: cur.attachments,
       in_reply_to: meta.current.inReplyTo,
       references: meta.current.references,
       updated_at: 0,
@@ -138,6 +162,7 @@ export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
     try {
       const saved = await api.saveDraft(draft);
       setDraftId(saved.id ?? null);
+      latest.current.draftId = saved.id ?? null;
       dirty.current = false;
       void qc.invalidateQueries({ queryKey: ["drafts"] });
       return saved;
@@ -151,13 +176,18 @@ export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
     const t = window.setInterval(() => {
       if (dirty.current && !isEmpty()) void saveDraft();
     }, 20_000);
-    // 切出去也存一把：写一半去查资料，回来草稿都在
+    // 切出去也存一把：写一半去查资料，回来草稿都在。
+    // 延一拍再存：地址框失焦后 120ms 才把输入提交成收件人，立刻存会漏掉它
+    let blurTimer: number | undefined;
     const onBlur = () => {
-      if (dirty.current && !isEmpty()) void saveDraft();
+      blurTimer = window.setTimeout(() => {
+        if (dirty.current && !isEmpty()) void saveDraft();
+      }, 250);
     };
     window.addEventListener("blur", onBlur);
     return () => {
       window.clearInterval(t);
+      window.clearTimeout(blurTimer);
       window.removeEventListener("blur", onBlur);
     };
   }, []);
@@ -268,7 +298,15 @@ export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
             </Select>
           </Row>
           <Row label="收件人">
-            <AddressInput value={to} onChange={setTo} placeholder="姓名 <邮箱>，回车确认；输入时从通讯录联想" autoFocus />
+            <AddressInput
+              value={to}
+              onChange={(next) => {
+                setTo(next);
+                markDirty();
+              }}
+              placeholder="姓名 <邮箱>，回车确认；输入时从通讯录联想"
+              autoFocus
+            />
           </Row>
           {!showCc && (
             <div className="flex h-7 items-center pl-[5.429rem]">
@@ -280,10 +318,24 @@ export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
           {showCc && (
             <>
               <Row label="抄送">
-                <AddressInput value={cc} onChange={setCc} placeholder="可选" />
+                <AddressInput
+                  value={cc}
+                  onChange={(next) => {
+                    setCc(next);
+                    markDirty();
+                  }}
+                  placeholder="可选"
+                />
               </Row>
               <Row label="密送">
-                <AddressInput value={bcc} onChange={setBcc} placeholder="可选，其他收件人看不到" />
+                <AddressInput
+                  value={bcc}
+                  onChange={(next) => {
+                    setBcc(next);
+                    markDirty();
+                  }}
+                  placeholder="可选，其他收件人看不到"
+                />
               </Row>
             </>
           )}
