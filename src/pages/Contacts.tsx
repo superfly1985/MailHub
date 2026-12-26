@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { ArrowDownToLine, ArrowUpFromLine, Pencil, PenLine, Plus, Search, Trash } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, Pencil, PenLine, Plus, Power, Search, Trash } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { Avatar } from "../components/Avatar";
@@ -10,7 +10,7 @@ import { Button, EmptyState, Field, Input, Modal, Spinner } from "../components/
 import { api } from "../lib/api";
 import { cn } from "../lib/cn";
 import { fmtRelative } from "../lib/format";
-import { useContactCounts, useContacts, useDebounced, useDeleteContact, useSaveContact } from "../lib/queries";
+import { useContactCounts, useContactGroups, useContacts, useDebounced, useDeleteContact, useSaveContact, useSetContactEnabled } from "../lib/queries";
 import { toastError, useUi } from "../lib/store";
 import type { Contact } from "../lib/types";
 
@@ -28,6 +28,7 @@ export function Contacts() {
   const pushToast = useUi((s) => s.pushToast);
   const openCompose = useUi((s) => s.openCompose);
   const deleteContact = useDeleteContact();
+  const setEnabled = useSetContactEnabled();
   const [search, setSearch] = useState("");
   const q = useDebounced(search.trim(), 200);
   const [source, setSource] = useState("");
@@ -72,7 +73,7 @@ export function Contacts() {
   return (
     <section className="flex min-w-0 flex-1 flex-col bg-surface">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4">
-        <h1 className="text-[15px] font-semibold">通讯录</h1>
+        <h1 className="text-[1.071rem] font-semibold">通讯录</h1>
         {counts.data && (
           <span className="text-xs text-fg-3">
             共 {counts.data.total} 位，其中 {counts.data.auto} 位来自邮件往来
@@ -88,7 +89,7 @@ export function Contacts() {
             onChange={(e) => setSearch(e.target.value)}
             placeholder="搜索姓名、邮箱、备注"
             spellCheck={false}
-            className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-fg-3"
+            className="min-w-0 flex-1 bg-transparent text-[0.929rem] outline-none placeholder:text-fg-3"
           />
         </div>
         <div className="flex shrink-0 rounded-md bg-surface-2 p-0.5">
@@ -98,7 +99,7 @@ export function Contacts() {
               type="button"
               onClick={() => setSource(s.key)}
               className={cn(
-                "h-6 rounded px-2.5 text-[13px] transition-colors",
+                "h-6 rounded px-2.5 text-[0.929rem] transition-colors",
                 source === s.key ? "bg-surface font-medium shadow-sm" : "text-fg-2 hover:text-fg",
               )}
             >
@@ -147,11 +148,12 @@ export function Contacts() {
             </thead>
             <tbody>
               {items.map((c) => (
-                <tr key={c.id} className="group border-b border-line/60 transition-colors hover:bg-surface-2/60">
+                <tr key={c.id} className={cn("group border-b border-line/60 transition-colors hover:bg-surface-2/60", !c.enabled && "opacity-55")}>
                   <td className="py-2 pl-4">
                     <div className="flex items-center gap-2.5">
                       <Avatar name={c.name} email={c.email} size={28} />
                       <span className="truncate font-medium">{c.name || <span className="font-normal text-fg-3">(未填姓名)</span>}</span>
+                      {!c.enabled && <span className="shrink-0 rounded bg-surface-2 px-1.5 py-px text-xs text-fg-3">已停用</span>}
                     </div>
                   </td>
                   <td className="select-text text-fg-2">{c.email}</td>
@@ -170,6 +172,16 @@ export function Contacts() {
                   <td className="text-right text-xs text-fg-3">{fmtRelative(c.last_seen)}</td>
                   <td>
                     <div className="flex items-center justify-end gap-0.5 pr-2 opacity-0 transition-opacity group-hover:opacity-100">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        title={c.enabled ? "停用（写信联想不再带出）" : "启用"}
+                        aria-label={c.enabled ? "停用" : "启用"}
+                        onClick={() => setEnabled.mutate({ id: c.id, enabled: !c.enabled })}
+                        className={cn(c.enabled ? "text-fg-2" : "text-accent")}
+                      >
+                        <Power className="h-3.5 w-3.5" />
+                      </Button>
                       <Button size="sm" variant="ghost" title="写信" aria-label="写信" onClick={() => openCompose({ to: [{ name: c.name, email: c.email }] })}>
                         <PenLine className="h-3.5 w-3.5" />
                       </Button>
@@ -199,6 +211,7 @@ function Th({ children, className }: { children?: ReactNode; className?: string 
 
 function ContactDialog({ contact, onClose }: { contact: Contact | "new" | null; onClose: () => void }) {
   const save = useSaveContact();
+  const groups = useContactGroups();
   const c = contact === "new" ? null : contact;
   const [name, setName] = useState(c?.name ?? "");
   const [email, setEmail] = useState(c?.email ?? "");
@@ -243,8 +256,13 @@ function ContactDialog({ contact, onClose }: { contact: Contact | "new" | null; 
         <Field label="姓名">
           <Input value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
-        <Field label="分组">
-          <Input value={group} onChange={(e) => setGroup(e.target.value)} placeholder="同事 / 客户 / 家人" />
+        <Field label="分组" hint="可以直接下拉选已有的分组，也可以输入新的">
+          <Input value={group} onChange={(e) => setGroup(e.target.value)} list="contact-group-options" placeholder="同事 / 客户 / 家人" />
+          <datalist id="contact-group-options">
+            {(groups.data ?? []).map((g) => (
+              <option key={g} value={g} />
+            ))}
+          </datalist>
         </Field>
         <Field label="备注">
           <Input value={note} onChange={(e) => setNote(e.target.value)} />

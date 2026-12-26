@@ -96,7 +96,7 @@ export function AccountForm({ account, onDone }: { account: Account | null; onDo
 
   return (
     <div className="mx-auto max-w-2xl">
-      <div className="mb-4 text-[15px] font-semibold">{account ? "编辑账号" : "添加邮箱"}</div>
+      <div className="mb-4 text-[1.071rem] font-semibold">{account ? "编辑账号" : "添加邮箱"}</div>
 
       <div className="space-y-4">
         <Field label="邮箱地址">
@@ -146,7 +146,7 @@ export function AccountForm({ account, onDone }: { account: Account | null; onDo
 
         {custom && (
           <div className="rounded-lg border border-line bg-bg p-4">
-            <div className="mb-3 text-[13px] font-semibold text-fg-2">服务器地址</div>
+            <div className="mb-3 text-[0.929rem] font-semibold text-fg-2">服务器地址</div>
             <div className="grid grid-cols-2 gap-4">
               <ServerFields title="IMAP（收信）" conf={imap} onChange={setImap} />
               <ServerFields title="SMTP（发信）" conf={smtp} onChange={setSmtp} defaultPort={{ ssl: 465, starttls: 587, none: 25 }} />
@@ -154,7 +154,7 @@ export function AccountForm({ account, onDone }: { account: Account | null; onDo
           </div>
         )}
 
-        <button type="button" onClick={() => setShowAdvanced(!showAdvanced)} className="text-[13px] text-accent hover:underline">
+        <button type="button" onClick={() => setShowAdvanced(!showAdvanced)} className="text-[0.929rem] text-accent hover:underline">
           {showAdvanced ? "收起高级设置" : "高级设置（证书校验、同步范围、检查频率）"}
         </button>
         {showAdvanced && (
@@ -197,7 +197,7 @@ export function AccountForm({ account, onDone }: { account: Account | null; onDo
         )}
 
         {testResult && (
-          <div className={cn("rounded-lg border px-4 py-3 text-[13px]", testResult.imap === null && testResult.smtp === null ? "border-success/50 bg-success/5" : "border-warning/50 bg-warning/5")}>
+          <div className={cn("rounded-lg border px-4 py-3 text-[0.929rem]", testResult.imap === null && testResult.smtp === null ? "border-success/50 bg-success/5" : "border-warning/50 bg-warning/5")}>
             <ResultRow ok={testResult.imap === null} text={testResult.imap ?? "连接成功"} label="IMAP 收信" />
             <ResultRow ok={testResult.smtp === null} text={testResult.smtp ?? "连接成功"} label="SMTP 发信" />
             {testResult.hint && <div className="mt-1.5 text-fg-2">{testResult.hint}</div>}

@@ -100,6 +100,7 @@ export const api = {
   saveContact: (c: ContactInput) => call<Contact>("POST", "contacts", c),
   deleteContact: (id: number) => call<{ ok: true }>("DELETE", `contacts/${id}`),
   promoteContact: (id: number) => call<{ ok: true }>("POST", "contacts/promote", { id }),
+  setContactEnabled: (id: number, enabled: boolean) => call<{ ok: true }>("POST", "contacts/enabled", { id, enabled }),
   contactCounts: () => call<{ total: number; auto: number }>("GET", "contacts/counts"),
   suggest: (q: string, limit = 8) => call<Contact[]>("GET", `contacts/suggest${qs({ q, limit })}`),
   importContacts: (path?: string) =>

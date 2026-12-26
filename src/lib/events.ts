@@ -7,12 +7,17 @@ import { useEffect } from "react";
 import { refreshLists, refreshStats } from "./queries";
 import { useUi } from "./store";
 import type { AppEvent } from "./types";
+import { REFRESH_EVENT } from "./windows";
 
 export function useAppEvents() {
   const queryClient = useQueryClient();
   const pushToast = useUi((s) => s.pushToast);
 
   useEffect(() => {
+    // 写信窗口存草稿/发信后广播一下，这里把本地列表刷出来
+    const unlistenRefresh = listen(REFRESH_EVENT, () => {
+      void refreshLists(queryClient);
+    });
     let timer: number | undefined;
     let disposed = false;
     let listsDirty = false;
@@ -49,6 +54,7 @@ export function useAppEvents() {
       disposed = true;
       window.clearTimeout(timer);
       void unlisten.then((f) => f());
+      void unlistenRefresh.then((f) => f());
     };
   }, [queryClient, pushToast]);
 }

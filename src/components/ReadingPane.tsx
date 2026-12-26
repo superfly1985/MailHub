@@ -1,7 +1,8 @@
 // 右侧阅读窗格：邮件头、操作按钮、正文、附件。
+// FullMessage 同时给主窗口的阅读窗格和独立阅读窗口用。
 
 import { useQueryClient } from "@tanstack/react-query";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { save } from "@tauri-apps/plugin-dialog";
 import {
   Archive,
   ArrowLeft,
@@ -22,11 +23,13 @@ import {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Avatar } from "./Avatar";
-import { MailFrame, bodyHtml, forwardHeader, hasRemoteImages, quoteHtml } from "./MailFrame";
+import { MailFrame, bodyHtml, hasRemoteImages } from "./MailFrame";
 import { Button, EmptyState, IconButton, Spinner } from "./ui";
 import { api, system } from "../lib/api";
 import { cn } from "../lib/cn";
+import { downloadAllAttachments } from "../lib/download";
 import { fmtFullDate, fmtSize, isImage } from "../lib/format";
+import { forwardPrefill, replyAllPrefill, replyPrefill } from "../lib/composePrefill";
 import { useFolders, useMailActions, useMessage, useSettings } from "../lib/queries";
 import { toastError, useUi } from "../lib/store";
 import type { Addr, Attachment, MessageDetail } from "../lib/types";
@@ -35,6 +38,8 @@ import type { Addr, Attachment, MessageDetail } from "../lib/types";
 export function ReadingPane({ back = false }: { back?: boolean }) {
   const id = useUi((s) => s.selectedId);
   const select = useUi((s) => s.select);
+  const activeId = useUi((s) => s.selectedId);
+  const { data: d, isPending, isError, error } = useMessage(id);
   return (
     <section className="flex min-w-0 flex-1 flex-col bg-surface">
       {back && id !== null && (
@@ -45,7 +50,17 @@ export function ReadingPane({ back = false }: { back?: boolean }) {
           </Button>
         </div>
       )}
-      {id === null ? <Placeholder /> : <MessageView key={id} id={id} />}
+      {id === null ? (
+        <Placeholder />
+      ) : isPending ? (
+        <div className="flex flex-1 items-center justify-center text-fg-3">
+          <Spinner className="h-5 w-5" />
+        </div>
+      ) : isError || !d ? (
+        <EmptyState icon={<CircleX />} title="打不开这封邮件" hint={error instanceof Error ? error.message : String(error)} />
+      ) : (
+        <FullMessage key={id} d={d} active={activeId === id} />
+      )}
     </section>
   );
 }
@@ -66,69 +81,28 @@ function Placeholder() {
   );
 }
 
-function MessageView({ id }: { id: number }) {
-  const { data: d, isPending, isError, error } = useMessage(id);
+/** 一封邮件的完整阅读视图。`active` 只在主窗口里表示"正是当前选中的这封"，用来触发标已读 */
+export function FullMessage({ d, active }: { d: MessageDetail; active: boolean }) {
   const { setFlags } = useMailActions();
   const settings = useSettings();
   const openCompose = useUi((s) => s.openCompose);
-  const selectedId = useUi((s) => s.selectedId);
 
   // 打开即标已读（可在设置里关，或延迟一下——快速翻邮件时不会全被标掉）
-  const unread = d?.unread;
+  const unread = d.unread;
   const markRead = settings.data?.mark_read_on_open ?? true;
   const delay = settings.data?.mark_read_delay_ms ?? 800;
   useEffect(() => {
-    if (!unread || !markRead || selectedId !== id) return;
+    if (!unread || !markRead || !active) return;
     const t = window.setTimeout(() => {
-      void setFlags([id], { unread: false });
+      void setFlags([d.id], { unread: false });
     }, delay);
     return () => window.clearTimeout(t);
     // 只在刚打开这封邮件时计时
-  }, [id, unread, markRead, delay]);
+  }, [d.id, unread, markRead, delay, active]);
 
-  if (isPending) {
-    return (
-      <div className="flex flex-1 items-center justify-center text-fg-3">
-        <Spinner className="h-5 w-5" />
-      </div>
-    );
-  }
-  if (isError || !d) {
-    return <EmptyState icon={<CircleX />} title="打不开这封邮件" hint={error instanceof Error ? error.message : String(error)} />;
-  }
-
-  const reply = () =>
-    openCompose({
-      accountId: d.account_id,
-      to: d.reply_to.length ? d.reply_to : [{ name: d.from_name, email: d.from_email }],
-      subject: re(d.subject),
-      html: quoteHtml(d),
-      inReplyTo: d.message_id,
-      references: [...d.references, ...(d.message_id ? [d.message_id] : [])],
-    });
-  const replyAll = () => {
-    const sender = d.reply_to.length ? d.reply_to : [{ name: d.from_name, email: d.from_email }];
-    const self = d.account_email?.toLowerCase();
-    const others = [...d.to, ...d.cc].filter((a) => a.email.toLowerCase() !== self);
-    openCompose({ ...prefillOf(d), to: dedupe([...sender, ...others]) });
-  };
-  const forward = async () => {
-    const files: { path: string; name: string; size: number }[] = [];
-    for (const a of d.attachments.filter((x) => !x.inline)) {
-      try {
-        const { path } = await api.saveAttachment(a.id);
-        files.push({ path, name: a.filename, size: a.size });
-      } catch (e) {
-        toastError(e);
-      }
-    }
-    openCompose({
-      accountId: d.account_id,
-      subject: d.subject.match(/^\s*(fw|fwd):/i) ? d.subject : `Fw: ${d.subject}`,
-      html: `<p></p><p>---------- 转发邮件 ---------</p>${forwardHeader(d)}${bodyHtml(d)}`,
-      attachments: files,
-    });
-  };
+  const reply = () => openCompose(replyPrefill(d));
+  const replyAll = () => openCompose(replyAllPrefill(d));
+  const forward = async () => openCompose(await forwardPrefill(d));
 
   return (
     <>
@@ -140,9 +114,9 @@ function MessageView({ id }: { id: number }) {
               <span className="truncate text-sm font-semibold" title={d.from_email}>
                 {d.from_name || d.from_email}
               </span>
-              {d.from_name && <span className="hidden truncate text-[13px] text-fg-3 sm:inline">&lt;{d.from_email}&gt;</span>}
-              {d.account_label && <span className="shrink-0 rounded bg-surface-2 px-1.5 text-[11px] text-fg-3">{d.account_label}</span>}
-              <span className="ml-auto shrink-0 text-[13px] text-fg-3">{fmtFullDate(d.date)}</span>
+              {d.from_name && <span className="hidden truncate text-[0.929rem] text-fg-3 sm:inline">&lt;{d.from_email}&gt;</span>}
+              {d.account_label && <span className="shrink-0 rounded bg-surface-2 px-1.5 text-[0.786rem] text-fg-3">{d.account_label}</span>}
+              <span className="ml-auto shrink-0 text-[0.929rem] text-fg-3">{fmtFullDate(d.date)}</span>
             </div>
             <Recipients d={d} />
           </div>
@@ -155,7 +129,7 @@ function MessageView({ id }: { id: number }) {
           </IconButton>
         </div>
         <div className="mt-2.5 flex items-start gap-2">
-          <h2 className="min-w-0 flex-1 text-[17px] font-semibold leading-snug">{d.subject || "(无主题)"}</h2>
+          <h2 className="min-w-0 flex-1 text-[1.214rem] font-semibold leading-snug">{d.subject || "(无主题)"}</h2>
           {d.answered && <Tag>已回复</Tag>}
           {d.forwarded && <Tag>已转发</Tag>}
         </div>
@@ -170,7 +144,7 @@ function MessageView({ id }: { id: number }) {
           {d.attachments.length > 0 && <Attachments d={d} />}
         </div>
         {!d.eml_available && (
-          <div className="mx-auto mt-3 flex max-w-3xl items-center justify-between gap-3 rounded-lg border border-line bg-surface px-4 py-2.5 text-[13px] text-fg-2">
+          <div className="mx-auto mt-3 flex max-w-3xl items-center justify-between gap-3 rounded-lg border border-line bg-surface px-4 py-2.5 text-[0.929rem] text-fg-2">
             <span>这封邮件只取了正文，附件和内嵌图片还没下载。</span>
             <FetchFull id={d.id} />
           </div>
@@ -180,32 +154,8 @@ function MessageView({ id }: { id: number }) {
   );
 }
 
-function re(subject: string) {
-  return /^\s*(re|回复):/i.test(subject) ? subject : `Re: ${subject}`;
-}
-
-function prefillOf(d: MessageDetail) {
-  return {
-    accountId: d.account_id,
-    subject: re(d.subject),
-    html: quoteHtml(d),
-    inReplyTo: d.message_id,
-    references: [...d.references, ...(d.message_id ? [d.message_id] : [])],
-  };
-}
-
-function dedupe(list: Addr[]): Addr[] {
-  const seen = new Set<string>();
-  return list.filter((a) => {
-    const k = a.email.toLowerCase();
-    if (!k || seen.has(k)) return false;
-    seen.add(k);
-    return true;
-  });
-}
-
 function Tag({ children }: { children: string }) {
-  return <span className="mt-1 shrink-0 rounded border border-line px-1.5 py-px text-[11px] text-fg-3">{children}</span>;
+  return <span className="mt-1 shrink-0 rounded border border-line px-1.5 py-px text-[0.786rem] text-fg-3">{children}</span>;
 }
 
 function Recipients({ d }: { d: MessageDetail }) {
@@ -213,13 +163,13 @@ function Recipients({ d }: { d: MessageDetail }) {
   const names = (list: Addr[]) => list.map((a) => (a.name ? `${a.name}<${a.email}>` : a.email)).join("，") || "（无）";
   const brief = d.to.slice(0, 3).map((a) => a.name || a.email).join("、") + (d.to.length > 3 ? ` 等 ${d.to.length} 人` : "");
   return (
-    <div className="mt-0.5 text-[13px] text-fg-2">
+    <div className="mt-0.5 text-[0.929rem] text-fg-2">
       <button type="button" onClick={() => setOpen(!open)} className="hover:text-fg" title="展开详情">
         收件人 {open ? "" : brief}
         <ChevronDown className={cn("ml-0.5 inline h-3.5 w-3.5 transition-transform", open && "rotate-180")} />
       </button>
       {open && (
-        <div className="select-text mt-1 space-y-0.5 text-[13px] leading-relaxed">
+        <div className="select-text mt-1 space-y-0.5 text-[0.929rem] leading-relaxed">
           <div>收件人：{names(d.to)}</div>
           {d.cc.length > 0 && <div>抄送：{names(d.cc)}</div>}
           {d.bcc.length > 0 && <div>密送：{names(d.bcc)}</div>}
@@ -236,6 +186,7 @@ function Toolbar({ d, onReply, onReplyAll, onForward }: { d: MessageDetail; onRe
   const [menu, setMenu] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const archive = folders.data?.find((f) => f.role === "archive" && f.id !== d.folder_id);
+  const hasFiles = d.attachments.some((a) => !a.inline);
 
   useEffect(() => {
     if (!menu) return;
@@ -251,7 +202,7 @@ function Toolbar({ d, onReply, onReplyAll, onForward }: { d: MessageDetail; onRe
       type="button"
       onClick={onClick}
       className={cn(
-        "flex h-8 items-center gap-2 rounded-md px-2.5 text-[13px] transition-colors hover:bg-surface-2",
+        "flex h-8 items-center gap-2 rounded-md px-2.5 text-[0.929rem] transition-colors hover:bg-surface-2",
         danger && "text-danger hover:bg-danger/10",
       )}
     >
@@ -262,6 +213,7 @@ function Toolbar({ d, onReply, onReplyAll, onForward }: { d: MessageDetail; onRe
 
   return (
     <div className="flex h-11 shrink-0 items-center gap-0.5 border-y border-line px-3">
+      {hasFiles && item(<Download className="h-4 w-4" />, "下载附件", () => void downloadAllAttachments(d.attachments))}
       {item(<Reply className="h-4 w-4" />, "回复", onReply)}
       {item(<ReplyAll className="h-4 w-4" />, "全部回复", onReplyAll)}
       {item(<Forward className="h-4 w-4" />, "转发", onForward)}
@@ -281,7 +233,7 @@ function Toolbar({ d, onReply, onReplyAll, onForward }: { d: MessageDetail; onRe
                     setMenu(false);
                     void move([d.id], f.id);
                   }}
-                  className="flex h-8 w-full items-center rounded-md px-2.5 text-left text-[13px] hover:bg-surface-2"
+                  className="flex h-8 w-full items-center rounded-md px-2.5 text-left text-[0.929rem] hover:bg-surface-2"
                 >
                   <span className="truncate">{f.display_name}</span>
                 </button>
@@ -309,7 +261,7 @@ function RemoteImages({ d }: { d: MessageDetail }) {
   const [, force] = useState(0);
   if (!hasRemoteImages(d.body_html) || remoteAllowed(d.id)) return null;
   return (
-    <div className="flex items-center gap-3 border-b border-[#e2e4e8] bg-[#f7f8fa] px-4 py-2 text-[13px] text-[#5b616b]">
+    <div className="flex items-center gap-3 border-b border-[#e2e4e8] bg-[#f7f8fa] px-4 py-2 text-[0.929rem] text-[#5b616b]">
       <Image className="h-4 w-4 shrink-0" />
       <span className="flex-1">为保护隐私，没有自动加载远程图片</span>
       <Button
@@ -350,30 +302,15 @@ function FetchFull({ id }: { id: number }) {
 }
 
 function Attachments({ d }: { d: MessageDetail }) {
-  const pushToast = useUi((s) => s.pushToast);
   const inline = d.attachments.filter((a) => a.inline && isImage(a.filename));
   const files = d.attachments.filter((a) => !inline.includes(a));
-
-  const saveAll = async () => {
-    try {
-      const picked = await open({ directory: true, multiple: false, title: "保存全部附件到" });
-      const dir = Array.isArray(picked) ? picked[0] : picked;
-      if (!dir) return;
-      for (const a of files) {
-        await api.saveAttachment(a.id, `${dir}/${a.filename}`);
-      }
-      pushToast({ kind: "success", text: `已保存 ${files.length} 个附件`, detail: String(dir) });
-    } catch (e) {
-      toastError(e);
-    }
-  };
 
   const saveOne = async (a: Attachment) => {
     try {
       const path = await save({ defaultPath: a.filename, title: "保存附件" });
       if (!path) return;
       const { path: saved } = await api.saveAttachment(a.id, path);
-      pushToast({ kind: "success", text: `已保存 ${a.filename}`, detail: saved });
+      useUi.getState().pushToast({ kind: "success", text: `已保存 ${a.filename}`, detail: saved });
     } catch (e) {
       toastError(e);
     }
@@ -381,12 +318,17 @@ function Attachments({ d }: { d: MessageDetail }) {
 
   return (
     <div className="border-t border-[#e2e4e8] bg-[#fafbfc] px-4 py-3">
-      <div className="mb-2 flex items-center gap-1.5 text-[13px] text-[#5b616b]">
+      <div className="mb-2 flex items-center gap-1.5 text-[0.929rem] text-[#5b616b]">
         <Paperclip className="h-3.5 w-3.5" />
         附件 {files.length} 个
-        {files.length > 1 && (
-          <button type="button" onClick={() => void saveAll()} className="ml-auto rounded px-2 py-0.5 text-accent hover:bg-accent-soft">
-            全部保存
+        {files.length > 0 && (
+          <button
+            type="button"
+            onClick={() => void downloadAllAttachments(d.attachments)}
+            className="ml-auto rounded px-2 py-0.5 text-accent hover:bg-accent-soft"
+            title="存到记住的目录；第一次会让你选"
+          >
+            全部下载
           </button>
         )}
       </div>
@@ -402,11 +344,11 @@ function Attachments({ d }: { d: MessageDetail }) {
                 type="button"
                 title="打开"
                 onClick={() => void system.openAttachment(a.id).catch(toastError)}
-                className="block max-w-56 truncate text-left text-[13px] font-medium text-[#1d4cc4] hover:underline"
+                className="block max-w-56 truncate text-left text-[0.929rem] font-medium text-[#1d4cc4] hover:underline"
               >
                 {a.filename}
               </button>
-              <div className="text-[11px] text-[#949aa4]">{fmtSize(a.size)}</div>
+              <div className="text-[0.786rem] text-[#949aa4]">{fmtSize(a.size)}</div>
             </div>
             <button
               type="button"
@@ -429,7 +371,7 @@ function FileIcon({ name }: { name: string }) {
   const color = { PDF: "#d23f31", DOC: "#2b62d9", DOCX: "#2b62d9", XLS: "#1a8f3c", XLSX: "#1a8f3c", PPT: "#d97706", PPTX: "#d97706" }[ext] ?? "#5b616b";
   return (
     <span
-      className="flex h-8 w-8 shrink-0 items-center justify-center rounded text-[9px] font-bold text-white"
+      className="flex h-8 w-8 shrink-0 items-center justify-center rounded text-[0.643rem] font-bold text-white"
       style={{ background: color }}
       aria-hidden
     >

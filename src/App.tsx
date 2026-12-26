@@ -1,16 +1,20 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { Compose } from "./components/Compose";
 import { MessageList } from "./components/MessageList";
 import { ReadingPane } from "./components/ReadingPane";
 import { SettingsModal } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
 import { Toasts } from "./components/ui";
 import { useAppEvents } from "./lib/events";
+import { loadPref, savePref } from "./lib/prefs";
 import { useAccounts, useSettings } from "./lib/queries";
 import { useUi } from "./lib/store";
 import { Contacts } from "./pages/Contacts";
 import { Stats } from "./pages/Stats";
+
+const DEFAULT_SPLIT = 0.4;
+const MIN_SPLIT = 0.2;
+const MAX_SPLIT = 0.78;
 
 export default function App() {
   useAppEvents();
@@ -49,13 +53,63 @@ export default function App() {
   return (
     <div className="flex h-full overflow-hidden">
       <Sidebar />
-      {page === "mail" && (!paneOff || selectedId === null) && <MessageList />}
-      {page === "mail" && <ReadingPane back={paneOff} />}
-      {page === "contacts" && <Contacts />}
-      {page === "stats" && <Stats />}
-      <Compose />
+      {page === "mail" ? (
+        <MailMain paneOff={paneOff} selectedId={selectedId} />
+      ) : page === "contacts" ? (
+        <Contacts />
+      ) : (
+        <Stats />
+      )}
       <SettingsModal />
       <Toasts />
     </div>
+  );
+}
+
+/** 邮件页的三栏：列表、拖拽条、阅读窗格。两栏宽度记住上次的比例 */
+function MailMain({ paneOff, selectedId }: { paneOff: boolean; selectedId: number | null }) {
+  const mainRef = useRef<HTMLElement>(null);
+  const [split, setSplit] = useState(() => loadPref("split-ratio", DEFAULT_SPLIT));
+  const splitRef = useRef(split);
+  splitRef.current = split;
+
+  const move = (clientX: number) => {
+    const rect = mainRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const ratio = Math.min(MAX_SPLIT, Math.max(MIN_SPLIT, (clientX - rect.left) / rect.width));
+    setSplit(Math.round(ratio * 1000) / 1000);
+  };
+
+  return (
+    <main ref={mainRef} className="flex min-w-0 flex-1">
+      {(!paneOff || selectedId === null) && (
+        <div className="flex min-w-0 shrink-0 grow-0 flex-col" style={paneOff ? undefined : { width: `${split * 100}%` }}>
+          <MessageList />
+        </div>
+      )}
+      {!paneOff && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          title="拖动调整两栏宽度，双击恢复"
+          onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+          onPointerMove={(e) => {
+            if (e.buttons & 1) move(e.clientX);
+          }}
+          onPointerUp={(e) => {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+            savePref("split-ratio", splitRef.current);
+          }}
+          onDoubleClick={() => {
+            setSplit(DEFAULT_SPLIT);
+            savePref("split-ratio", DEFAULT_SPLIT);
+          }}
+          className="w-1.5 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-accent/30"
+        />
+      )}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <ReadingPane back={paneOff} />
+      </div>
+    </main>
   );
 }

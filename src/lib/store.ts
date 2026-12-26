@@ -1,6 +1,7 @@
 // 界面状态：当前看哪个文件夹、选中哪封邮件、写信窗口、提示条。服务端数据走 react-query，不放这里。
 
 import { create } from "zustand";
+import { openComposeWindow } from "./windows";
 import type { Addr, Draft, DraftAttachment, FolderRole } from "./types";
 
 /** 左侧栏选中的位置 */
@@ -42,6 +43,8 @@ export interface Toast {
   kind: "info" | "success" | "error" | "warning";
   text: string;
   detail?: string;
+  /** 附加动作，比如"打开文件夹" */
+  action?: { label: string; run: () => void };
 }
 
 let toastSeq = 1;
@@ -53,8 +56,6 @@ interface UiState {
   filter: QuickFilter;
   limit: number;
   selectedId: number | null;
-  /** null = 没在写信 */
-  compose: ComposePrefill | null;
   settingsOpen: boolean;
   settingsTab: SettingsTab;
   toasts: Toast[];
@@ -65,8 +66,8 @@ interface UiState {
   setFilter: (f: QuickFilter) => void;
   loadMore: () => void;
   select: (id: number | null) => void;
+  /** 打开写信（独立窗口）；写什么由 prefill 决定 */
   openCompose: (prefill?: ComposePrefill) => void;
-  closeCompose: () => void;
   openSettings: (tab?: SettingsTab) => void;
   closeSettings: () => void;
   pushToast: (t: Omit<Toast, "id">, ttlMs?: number) => void;
@@ -82,7 +83,6 @@ export const useUi = create<UiState>((set) => ({
   filter: "all",
   limit: 200,
   selectedId: null,
-  compose: null,
   settingsOpen: false,
   settingsTab: "general",
   toasts: [],
@@ -93,8 +93,8 @@ export const useUi = create<UiState>((set) => ({
   setFilter: (filter) => set({ filter }),
   loadMore: () => set((s) => ({ limit: s.limit + 200 })),
   select: (selectedId) => set({ selectedId }),
-  openCompose: (prefill) => set({ compose: prefill ?? {} }),
-  closeCompose: () => set({ compose: null }),
+  // 写信永远在独立窗口：写一半切出去、切回来都不受主窗口影响
+  openCompose: (prefill) => openComposeWindow(prefill),
   openSettings: (tab) => set({ settingsOpen: true, settingsTab: tab ?? "general" }),
   closeSettings: () => set({ settingsOpen: false }),
   pushToast: (t, ttlMs = 4000) => {

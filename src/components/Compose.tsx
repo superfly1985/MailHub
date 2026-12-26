@@ -1,7 +1,9 @@
 // 写信窗口：收件人联想、轻量富文本工具栏、附件（选择或拖拽）、自动存草稿、Ctrl+Enter 发送。
+// 写信在独立窗口里进行：点 X 或失焦只收起，草稿自动保存，切出去再切回来内容都还在。
 
 import { useQueryClient } from "@tanstack/react-query";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
   Bold,
   File as FileIcon,
@@ -18,26 +20,20 @@ import {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { AddressInput } from "./AddressInput";
-import { Button, Input, Modal, Select, Spinner } from "./ui";
+import { Button, IconButton, Input, Select, Spinner } from "./ui";
 import { api, system } from "../lib/api";
 import { cn } from "../lib/cn";
 import { fmtSize, htmlToText } from "../lib/format";
 import { useAccounts, useSendMail } from "../lib/queries";
 import { toastError, useUi, type ComposePrefill } from "../lib/store";
+import { finishCompose } from "../lib/windows";
 import type { Addr, Draft, DraftAttachment } from "../lib/types";
 
-export function Compose() {
-  const prefill = useUi((s) => s.compose);
-  if (!prefill) return null;
-  return <ComposeWindow key={prefill.draft?.id ?? "new"} prefill={prefill} />;
-}
-
-function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
+export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
   const d = prefill.draft;
   const accounts = useAccounts();
   const qc = useQueryClient();
   const sendMutation = useSendMail();
-  const closeCompose = useUi((s) => s.closeCompose);
   const pushToast = useUi((s) => s.pushToast);
 
   const [accountId, setAccountId] = useState<string | null>(prefill.accountId ?? d?.account_id ?? null);
@@ -51,7 +47,6 @@ function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
   const [linking, setLinking] = useState(false);
   const [linkUrl, setLinkUrl] = useState("");
   const [dragging, setDragging] = useState(false);
-  const [closing, setClosing] = useState(false);
   const dirty = useRef(false);
   const editorRef = useRef<HTMLDivElement>(null);
   const meta = useRef({
@@ -76,6 +71,13 @@ function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
       sel?.addRange(range);
     }
   }, []);
+
+  // 窗口标题跟着主题走，多封草稿在任务栏里分得清
+  useEffect(() => {
+    const t = subject.trim() || "新邮件";
+    document.title = t;
+    void getCurrentWebviewWindow().setTitle(t).catch(() => {});
+  }, [subject]);
 
   const bodyHtml = () => editorRef.current?.innerHTML ?? "";
   const isEmpty = () =>
@@ -149,12 +151,19 @@ function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
     const t = window.setInterval(() => {
       if (dirty.current && !isEmpty()) void saveDraft();
     }, 20_000);
-    return () => window.clearInterval(t);
+    // 切出去也存一把：写一半去查资料，回来草稿都在
+    const onBlur = () => {
+      if (dirty.current && !isEmpty()) void saveDraft();
+    };
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.clearInterval(t);
+      window.removeEventListener("blur", onBlur);
+    };
   }, []);
 
-  const close = async () => {
-    if (closing) return;
-    setClosing(true);
+  /** 收场：存好草稿后把窗口收起来（隐藏，不是销毁） */
+  const settle = async () => {
     try {
       if (isEmpty()) {
         if (draftId !== null) await api.deleteDraft(draftId);
@@ -165,7 +174,7 @@ function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
     } catch (e) {
       toastError(e);
     }
-    closeCompose();
+    await finishCompose();
   };
 
   const send = async () => {
@@ -227,21 +236,19 @@ function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
     setLinkUrl("");
   };
 
+  const totalAttachmentSize = attachments.reduce((n, f) => n + f.size, 0);
+
   return (
-    <Modal open onClose={() => void close()} title={d ? "继续写草稿" : "新邮件"} width="max-w-4xl" className="h-[86vh]" footer={
-      <>
-        <span className="mr-auto text-xs text-fg-3">{attachments.reduce((n, f) => n + f.size, 0) > 0 ? `附件共 ${fmtSize(attachments.reduce((n, f) => n + f.size, 0))}` : ""}</span>
-        <Button variant="ghost" onClick={() => void saveDraft(false).then(() => pushToast({ kind: "info", text: "已保存到草稿箱" }))}>
-          存草稿
-        </Button>
-        <Button variant="primary" disabled={sendMutation.isPending} onClick={() => void send()}>
-          {sendMutation.isPending && <Spinner className="h-3.5 w-3.5" />}
-          发送
-        </Button>
-      </>
-    }>
+    <div className="flex h-full flex-col bg-surface">
+      <header className="flex h-12 shrink-0 items-center justify-between border-b border-line px-4">
+        <div className="min-w-0 truncate text-[1.071rem] font-semibold">{subject.trim() || "新邮件"}</div>
+        <IconButton label="收起（草稿自动保存）" onClick={() => void settle()}>
+          <X className="h-4 w-4" />
+        </IconButton>
+      </header>
+
       <div
-        className="flex h-full flex-col"
+        className="flex min-h-0 flex-1 flex-col"
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
             e.preventDefault();
@@ -264,7 +271,7 @@ function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
             <AddressInput value={to} onChange={setTo} placeholder="姓名 <邮箱>，回车确认；输入时从通讯录联想" autoFocus />
           </Row>
           {!showCc && (
-            <div className="flex h-7 items-center pl-[76px]">
+            <div className="flex h-7 items-center pl-[5.429rem]">
               <button type="button" onClick={() => setShowCc(true)} className="text-xs text-accent hover:underline">
                 添加抄送 / 密送
               </button>
@@ -320,7 +327,7 @@ function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
               }}
               onBlur={() => setLinking(false)}
               placeholder="网址，回车确认"
-              className="h-6 w-56 rounded border border-line bg-surface px-2 text-[13px] outline-none focus:border-accent"
+              className="h-6 w-56 rounded border border-line bg-surface px-2 text-[0.929rem] outline-none focus:border-accent"
             />
           )}
           {tool(<RemoveFormatting className="h-4 w-4" />, "清除格式", () => exec("removeFormat"))}
@@ -353,7 +360,7 @@ function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
         {attachments.length > 0 && (
           <div className="flex shrink-0 flex-wrap gap-2 border-t border-line px-4 py-2.5">
             {attachments.map((f) => (
-              <span key={f.path} className="flex max-w-xs items-center gap-2 rounded-md border border-line bg-surface px-2 py-1 text-[13px]" title={f.path}>
+              <span key={f.path} className="flex max-w-xs items-center gap-2 rounded-md border border-line bg-surface px-2 py-1 text-[0.929rem]" title={f.path}>
                 <FileIcon className="h-4 w-4 shrink-0 text-fg-3" />
                 <span className="truncate">{f.name}</span>
                 <span className="shrink-0 text-xs text-fg-3">{fmtSize(f.size)}</span>
@@ -386,14 +393,25 @@ function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
           </div>
         )}
       </div>
-    </Modal>
+
+      <footer className="flex h-14 shrink-0 items-center justify-end gap-2 border-t border-line px-5">
+        <span className="mr-auto text-xs text-fg-3">{totalAttachmentSize > 0 ? `附件共 ${fmtSize(totalAttachmentSize)}` : "Ctrl+Enter 发送"}</span>
+        <Button variant="ghost" onClick={() => void saveDraft(false).then(() => pushToast({ kind: "info", text: "已保存到草稿箱" }))}>
+          存草稿
+        </Button>
+        <Button variant="primary" disabled={sendMutation.isPending} onClick={() => void send()}>
+          {sendMutation.isPending && <Spinner className="h-3.5 w-3.5" />}
+          发送
+        </Button>
+      </footer>
+    </div>
   );
 }
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex items-center border-b border-line/70 last:border-b-0">
-      <div className="w-[76px] shrink-0 pl-4 text-[13px] text-fg-3">{label}</div>
+      <div className="w-[5.429rem] shrink-0 pl-4 text-[0.929rem] text-fg-3">{label}</div>
       <div className="min-w-0 flex-1 py-1 pr-3">{children}</div>
     </div>
   );

@@ -109,7 +109,7 @@ function GeneralTab() {
         <div className="mt-3 flex items-center gap-6">
           <Toggle checked={form.mark_read_on_open} onChange={(v) => set("mark_read_on_open", v)} label="打开邮件后标为已读" />
           {form.mark_read_on_open && (
-            <div className="flex items-center gap-2 text-[13px] text-fg-2">
+            <div className="flex items-center gap-2 text-[0.929rem] text-fg-2">
               延迟
               <Select value={String(form.mark_read_delay_ms)} onChange={(e) => set("mark_read_delay_ms", Number(e.target.value))} className="w-28">
                 <option value="0">立即</option>
@@ -156,7 +156,7 @@ function GeneralTab() {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section>
-      <h3 className="mb-3 border-b border-line pb-2 text-[13px] font-semibold text-fg-3">{title}</h3>
+      <h3 className="mb-3 border-b border-line pb-2 text-[0.929rem] font-semibold text-fg-3">{title}</h3>
       <div className="space-y-1">{children}</div>
     </section>
   );
@@ -188,7 +188,7 @@ function DataInfo() {
 
   return (
     <Section title="数据">
-      <div className="space-y-2 text-[13px]">
+      <div className="space-y-2 text-[0.929rem]">
         <div className="flex items-center gap-3">
           <span className="w-16 shrink-0 text-fg-3">数据目录</span>
           <span className="select-text min-w-0 flex-1 truncate text-fg-2" title={storage?.data_dir ?? info?.data_dir}>
@@ -235,7 +235,7 @@ function MigrateModal({ dir, sizeBytes, onClose }: { dir: string; sizeBytes: num
 
   return (
     <Modal open onClose={onClose} title="更改存储位置" width="max-w-lg">
-      <div className="space-y-4 text-[13px] leading-relaxed">
+      <div className="space-y-4 text-[0.929rem] leading-relaxed">
         <div>
           新目录：<span className="select-text break-all font-medium">{dir}</span>
         </div>
@@ -376,7 +376,7 @@ function BackupModal({ mode, onClose }: { mode: { kind: "export" | "import"; pat
       }
     >
       <div className="space-y-4">
-        <div className="break-all text-[13px] text-fg-2">
+        <div className="break-all text-[0.929rem] text-fg-2">
           {mode.kind === "export" ? "保存到：" : "来源文件："}
           <span className="select-text font-medium">{mode.path}</span>
         </div>
@@ -458,8 +458,8 @@ function AccountsTab() {
     <div className="mx-auto max-w-2xl">
       <div className="mb-4 flex items-center justify-between">
         <div>
-          <div className="text-[15px] font-semibold">邮箱账号</div>
-          <div className="mt-0.5 text-[13px] text-fg-3">支持 163 / 126 / QQ / Foxmail / 新浪 / 139 / 189 / 阿里云 / Gmail，以及任意 IMAP 邮箱</div>
+          <div className="text-[1.071rem] font-semibold">邮箱账号</div>
+          <div className="mt-0.5 text-[0.929rem] text-fg-3">支持 163 / 126 / QQ / Foxmail / 新浪 / 139 / 189 / 阿里云 / Gmail，以及任意 IMAP 邮箱</div>
         </div>
         <Button variant="primary" onClick={() => setEditing("new")}>
           <Plus className="h-4 w-4" />
@@ -482,15 +482,15 @@ function AccountsTab() {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <span className="truncate text-sm font-semibold">{a.label || a.email}</span>
-                    {a.is_default && <span className="rounded bg-accent-soft px-1.5 py-px text-[11px] font-medium text-accent-fg">默认发件</span>}
-                    {!a.enabled && <span className="rounded bg-surface-2 px-1.5 py-px text-[11px] text-fg-3">已停用</span>}
+                    {a.is_default && <span className="rounded bg-accent-soft px-1.5 py-px text-[0.786rem] font-medium text-accent-fg">默认发件</span>}
+                    {!a.enabled && <span className="rounded bg-surface-2 px-1.5 py-px text-[0.786rem] text-fg-3">已停用</span>}
                   </div>
-                  <div className="truncate text-[13px] text-fg-2">
+                  <div className="truncate text-[0.929rem] text-fg-2">
                     {a.label && a.label !== a.email ? `${a.email} · ` : ""}
                     {preset?.name ?? a.provider}
                   </div>
                 </div>
-                <div className="shrink-0 text-right text-[13px]">
+                <div className="shrink-0 text-right text-[0.929rem]">
                   <div className={cn(error ? "text-danger" : a.status.state === "idle" ? "text-success" : "text-fg-2")}>
                     {stateText(a.status.state, a.has_password)}
                   </div>
@@ -499,7 +499,7 @@ function AccountsTab() {
                   </div>
                 </div>
               </div>
-              {a.status.message && <div className={cn("mt-2 rounded bg-surface-2 px-3 py-1.5 text-[13px]", error ? "text-danger" : "text-fg-2")}>{a.status.message}</div>}
+              {a.status.message && <div className={cn("mt-2 rounded bg-surface-2 px-3 py-1.5 text-[0.929rem]", error ? "text-danger" : "text-fg-2")}>{a.status.message}</div>}
               <div className="mt-3 flex items-center gap-1">
                 {!a.is_default && (
                   <Button size="sm" onClick={() => void makeDefault(a)}>
@@ -551,26 +551,26 @@ function McpTab() {
   return (
     <div className="mx-auto max-w-2xl space-y-5">
       <div>
-        <div className="text-[15px] font-semibold">让 AI 助手帮你收发邮件</div>
-        <p className="mt-1 text-[13px] leading-relaxed text-fg-2">
+        <div className="text-[1.071rem] font-semibold">让 AI 助手帮你收发邮件</div>
+        <p className="mt-1 text-[0.929rem] leading-relaxed text-fg-2">
           MailHub 自带一个 MCP 服务（mailhub-mcp）。把它加到支持 MCP 的 AI 助手里，助手就能列邮件、搜邮件、读信、发信、看统计、同步通讯录。
           它只连本机的 MailHub，授权码始终留在 MailHub 里，不会交给助手。
         </p>
       </div>
 
       <div>
-        <div className="mb-2 text-[13px] font-semibold text-fg-3">1. 复制下面的配置，加到助手的 MCP 设置里</div>
+        <div className="mb-2 text-[0.929rem] font-semibold text-fg-3">1. 复制下面的配置，加到助手的 MCP 设置里</div>
         <CopyBox label={cfg ? `本地服务端口 ${cfg.port}` : "正在读取…"} text={config} />
       </div>
 
       <div>
-        <div className="mb-2 text-[13px] font-semibold text-fg-3">2. 保持 MailHub 在运行</div>
-        <p className="text-[13px] leading-relaxed text-fg-2">最小化到托盘即可。助手调用时如果 MailHub 没开，mailhub-mcp 会自动把它拉起来。</p>
+        <div className="mb-2 text-[0.929rem] font-semibold text-fg-3">2. 保持 MailHub 在运行</div>
+        <p className="text-[0.929rem] leading-relaxed text-fg-2">最小化到托盘即可。助手调用时如果 MailHub 没开，mailhub-mcp 会自动把它拉起来。</p>
       </div>
 
       <div>
-        <div className="mb-2 text-[13px] font-semibold text-fg-3">助手可以调用的工具</div>
-        <div className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-[13px]">
+        <div className="mb-2 text-[0.929rem] font-semibold text-fg-3">助手可以调用的工具</div>
+        <div className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-[0.929rem]">
           {[
             ["mail_accounts", "列出账号、未读数、连接状态"],
             ["mail_list", "按文件夹列邮件（未读 / 星标 / 附件）"],
@@ -585,7 +585,7 @@ function McpTab() {
             ["mail_backup", "在线备份的状态、上传、恢复、解绑"],
           ].map(([name, desc]) => (
             <div key={name} className="flex gap-2">
-              <code className="shrink-0 rounded bg-surface-2 px-1.5 py-px font-mono text-[12px] text-accent-fg">{name}</code>
+              <code className="shrink-0 rounded bg-surface-2 px-1.5 py-px font-mono text-[0.857rem] text-accent-fg">{name}</code>
               <span className="text-fg-2">{desc}</span>
             </div>
           ))}
@@ -643,7 +643,7 @@ function OnlineBackupSection() {
   if (!status) {
     return (
       <Section title="在线备份">
-        <div className="text-[13px] text-fg-3">正在读取备份状态…</div>
+        <div className="text-[0.929rem] text-fg-3">正在读取备份状态…</div>
       </Section>
     );
   }
@@ -691,7 +691,7 @@ function OnlineBackupSection() {
   const fail = status.fail_count > 0 && status.last_error;
   return (
     <Section title="在线备份">
-      <div className="space-y-2 rounded-lg border border-line bg-surface p-3 text-[13px]">
+      <div className="space-y-2 rounded-lg border border-line bg-surface p-3 text-[0.929rem]">
         <div className="flex items-center gap-2">
           {status.reachable === true ? (
             <ShieldCheck className="h-4 w-4 text-success" />
@@ -709,7 +709,7 @@ function OnlineBackupSection() {
         </div>
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-fg-2">
           <span>
-            备份 ID <code className="select-text rounded bg-surface-2 px-1.5 py-px font-mono text-[12px]">{status.account_id}</code>
+            备份 ID <code className="select-text rounded bg-surface-2 px-1.5 py-px font-mono text-[0.857rem]">{status.account_id}</code>
           </span>
           <span>上次上传 {status.last_upload_at > 0 ? fmtRelative(status.last_upload_at) : "还没有"}</span>
           {status.last_version > 0 && (
@@ -720,7 +720,7 @@ function OnlineBackupSection() {
         </div>
         <div className="text-xs text-fg-3">账号、通讯录、偏好有变化时会自动上传（最多保留 {status.server_info?.version ? "5" : "5"} 个版本）</div>
         {fail && (
-          <div className="flex items-start gap-2 rounded border border-danger/40 bg-danger/5 px-3 py-2 text-[13px] text-danger">
+          <div className="flex items-start gap-2 rounded border border-danger/40 bg-danger/5 px-3 py-2 text-[0.929rem] text-danger">
             <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
             <span>
               上传失败 {status.fail_count} 次：{status.last_error}
@@ -813,7 +813,7 @@ function OnlineRegisterModal({ inviteRequired, onClose, onDone }: { inviteRequir
     return (
       <Modal open onClose={onDone} title="开启成功" width="max-w-md">
         <div className="space-y-4">
-          <div className="rounded-lg border border-warning/50 bg-warning/5 p-3 text-[13px] leading-relaxed">
+          <div className="rounded-lg border border-warning/50 bg-warning/5 p-3 text-[0.929rem] leading-relaxed">
             <div className="flex items-center gap-2 font-medium">
               <TriangleAlert className="h-4 w-4" />
               现在就保存恢复密钥，关闭后只能在这里再看
@@ -823,7 +823,7 @@ function OnlineRegisterModal({ inviteRequired, onClose, onDone }: { inviteRequir
           <CopyBox label="备份 ID" text={result.account_id} />
           <CopyBox label="恢复密钥" text={result.recovery_key} />
           {result.upload?.error && (
-            <div className="text-[13px] text-danger">首份备份上传失败：{result.upload.error}（稍后会自动重试）</div>
+            <div className="text-[0.929rem] text-danger">首份备份上传失败：{result.upload.error}（稍后会自动重试）</div>
           )}
         </div>
         <div className="mt-4 flex justify-end">
@@ -851,7 +851,7 @@ function OnlineRegisterModal({ inviteRequired, onClose, onDone }: { inviteRequir
       }
     >
       <div className="space-y-4">
-        <div className="text-[13px] leading-relaxed text-fg-2">
+        <div className="text-[0.929rem] leading-relaxed text-fg-2">
           备份密码用来加密内容，服务器只存密文，不参与传输。忘了它就解不开备份，务必记住。
         </div>
         <Field label="备份密码">
@@ -922,7 +922,7 @@ function OnlineBindModal({ onClose, onDone }: { onClose: () => void; onDone: () 
       }
     >
       <div className="space-y-4">
-        <div className="text-[13px] leading-relaxed text-fg-2">在原来那台电脑的设置页里能找到这三样。绑定后本机也会自动备份到同一个位置。</div>
+        <div className="text-[0.929rem] leading-relaxed text-fg-2">在原来那台电脑的设置页里能找到这三样。绑定后本机也会自动备份到同一个位置。</div>
         <Field label="备份 ID">
           <Input value={accountId} onChange={(e) => setAccountId(e.target.value)} autoFocus placeholder="12 位" />
         </Field>
@@ -946,7 +946,7 @@ function OnlineKeyModal({ onClose }: { onClose: () => void }) {
 
   return (
     <Modal open onClose={onClose} title="恢复密钥" width="max-w-md">
-      {err && <div className="text-[13px] text-danger">{err}</div>}
+      {err && <div className="text-[0.929rem] text-danger">{err}</div>}
       {info && (
         <div className="space-y-3">
           <CopyBox label="备份 ID" text={info.account_id} />
@@ -956,7 +956,7 @@ function OnlineKeyModal({ onClose }: { onClose: () => void }) {
           </div>
         </div>
       )}
-      {!info && !err && <div className="text-[13px] text-fg-3">读取中…</div>}
+      {!info && !err && <div className="text-[0.929rem] text-fg-3">读取中…</div>}
     </Modal>
   );
 }
@@ -1001,7 +1001,7 @@ function OnlineRestoreModal({ onClose, onDone }: { onClose: () => void; onDone: 
       }
     >
       <div className="space-y-4">
-        <div className="rounded-lg border border-warning/50 bg-warning/5 p-3 text-[13px] leading-relaxed text-fg-2">
+        <div className="rounded-lg border border-warning/50 bg-warning/5 p-3 text-[0.929rem] leading-relaxed text-fg-2">
           服务器上的最新备份会恢复到本机：按邮箱对上现有账号并更新配置和授权码，通讯录按邮箱去重，偏好设置用云端覆盖。本机多余的账号和联系人不受影响。
         </div>
         <Field label="备份密码" hint="留空 = 用本机已保存的密码">
@@ -1055,7 +1055,7 @@ function OnlinePasswordModal({ onClose, onDone }: { onClose: () => void; onDone:
       }
     >
       <div className="space-y-4">
-        <div className="text-[13px] leading-relaxed text-fg-2">
+        <div className="text-[0.929rem] leading-relaxed text-fg-2">
           当前数据会用新密码重新加密上传；服务器上旧密码加密的历史版本会被清掉（它们用新密码解不开）。
         </div>
         <Field label="新备份密码">
@@ -1112,10 +1112,10 @@ function OnlineUnlinkModal({ onClose, onDone }: { onClose: () => void; onDone: (
       }
     >
       <div className="space-y-4">
-        <div className="text-[13px] leading-relaxed text-fg-2">解绑后本机不再自动备份。服务器上的数据默认保留，重新登录可再接管。</div>
+        <div className="text-[0.929rem] leading-relaxed text-fg-2">解绑后本机不再自动备份。服务器上的数据默认保留，重新登录可再接管。</div>
         <Toggle checked={wipe} onChange={setWipe} label="同时清空服务器上的备份数据" />
         {wipe && (
-          <div className="flex items-start gap-2 rounded border border-danger/40 bg-danger/5 px-3 py-2 text-[13px] text-danger">
+          <div className="flex items-start gap-2 rounded border border-danger/40 bg-danger/5 px-3 py-2 text-[0.929rem] text-danger">
             <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
             <span>服务器上的密文会全部删除，无法撤销。</span>
           </div>

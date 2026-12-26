@@ -60,14 +60,19 @@
 }
 
 /* ---------- 基础 ---------- */
+/* 基准字号随窗口宽度伸缩：小窗口不至于挤成一团，大屏幕字也跟着变大。
+   设置里的"字号"档位在这基础上乘一个系数，整版界面一起缩放。 */
+:root {
+  --base-fs: clamp(12px, calc(9px + 0.39vw), 17px);
+}
 html {
-  font-size: 14px;
+  font-size: var(--base-fs);
 }
 html[data-font="small"] {
-  font-size: 13px;
+  font-size: calc(var(--base-fs) * 0.93);
 }
 html[data-font="large"] {
-  font-size: 15px;
+  font-size: calc(var(--base-fs) * 1.07);
 }
 html,
 body,

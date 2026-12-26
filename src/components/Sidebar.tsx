@@ -3,6 +3,7 @@
 import {
   Archive,
   ChartColumn,
+  ChevronDown,
   FileText,
   Folder,
   Inbox,
@@ -13,10 +14,11 @@ import {
   Trash,
   Users,
 } from "lucide-react";
-import type { ComponentType, ReactNode } from "react";
+import { useState, type ComponentType, type ReactNode } from "react";
 
 import { cn } from "../lib/cn";
 import { fmtRelative } from "../lib/format";
+import { loadPref, savePref } from "../lib/prefs";
 import { useAccounts, useAllFolders, useDrafts } from "../lib/queries";
 import { INBOX_ALL, type Selection, useUi } from "../lib/store";
 import type { Folder as FolderT, FolderRole } from "../lib/types";
@@ -126,6 +128,14 @@ export function Sidebar() {
   const setPage = useUi((s) => s.setPage);
   const openCompose = useUi((s) => s.openCompose);
   const openSettings = useUi((s) => s.openSettings);
+  // 每个账号的文件夹列表可以单独折叠，记住上次的取舍
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => loadPref("collapsed-accounts", {}));
+  const toggle = (id: string) =>
+    setCollapsed((prev) => {
+      const next = { ...prev, [id]: !prev[id] };
+      savePref("collapsed-accounts", next);
+      return next;
+    });
 
   const list = accounts.data ?? [];
   const totalUnread = list.reduce((n, a) => n + a.unread, 0);
@@ -134,13 +144,18 @@ export function Sidebar() {
   const single = groups.length === 1 ? groups[0] : null;
   const mailActive = page === "mail";
 
+  const goMail = (sel: Selection) => {
+    setSelection(sel);
+    setPage("mail");
+  };
+
   const navItem = (active: boolean, label: string, icon: ReactNode, onClick: () => void) => (
     <button
       type="button"
       title={label}
       onClick={onClick}
       className={cn(
-        "flex h-9 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-md text-xs transition-colors duration-100",
+        "flex h-9 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-[0.929rem] transition-colors duration-100",
         active ? "bg-accent-soft font-medium text-accent-fg" : "text-fg-2 hover:bg-surface-2 hover:text-fg",
       )}
     >
@@ -153,7 +168,7 @@ export function Sidebar() {
     <aside className="flex w-60 shrink-0 flex-col border-r border-line bg-bg">
       <div className="flex items-center gap-2.5 px-4 pb-1 pt-4">
         <Logo />
-        <span className="text-[15px] font-semibold tracking-tight">MailHub</span>
+        <span className="text-[1.071rem] font-semibold tracking-tight">MailHub</span>
       </div>
 
       <div className="px-3 pb-3 pt-3">
@@ -170,7 +185,7 @@ export function Sidebar() {
       <nav className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         {!single && (
           <div className="space-y-0.5">
-            <SideItem icon={Inbox} label="全部收件箱" count={totalUnread} active={mailActive && sameSelection(selection, INBOX_ALL)} onClick={() => setSelection(INBOX_ALL)} />
+            <SideItem icon={Inbox} label="全部收件箱" count={totalUnread} active={mailActive && sameSelection(selection, INBOX_ALL)} onClick={() => goMail(INBOX_ALL)} />
           </div>
         )}
         <div className="space-y-0.5">
@@ -178,7 +193,7 @@ export function Sidebar() {
             icon={Star}
             label="星标邮件"
             active={mailActive && !!selection.starred}
-            onClick={() => setSelection(STARRED_ALL)}
+            onClick={() => goMail(STARRED_ALL)}
           />
           <SideItem
             icon={FileText}
@@ -186,7 +201,7 @@ export function Sidebar() {
             count={draftCount}
             countMuted
             active={mailActive && !!selection.drafts}
-            onClick={() => setSelection(DRAFTS_ALL)}
+            onClick={() => goMail(DRAFTS_ALL)}
           />
         </div>
 
@@ -196,30 +211,53 @@ export function Sidebar() {
           ))}
 
         {groups.length > 1 &&
-          groups.map(({ account, folders }) => (
-            <div key={account.id} className="mt-4">
-              <div className="mb-0.5 flex h-7 items-center gap-1 px-2.5">
-                <span className="min-w-0 flex-1 truncate text-xs font-semibold text-fg-3" title={account.email}>
-                  {account.label || account.email}
-                </span>
-                {account.is_default && (
-                  <span className="shrink-0 rounded bg-accent-soft px-1 py-px text-[10px] font-medium text-accent-fg">默认</span>
+          groups.map(({ account, folders }) => {
+            const fold = !!collapsed[account.id];
+            return (
+              <div key={account.id} className="mt-4">
+                <div className="mb-0.5 flex items-start gap-1 px-2">
+                  <button
+                    type="button"
+                    title={fold ? "展开文件夹" : "折叠文件夹"}
+                    aria-label={fold ? "展开文件夹" : "折叠文件夹"}
+                    aria-expanded={!fold}
+                    onClick={() => toggle(account.id)}
+                    className="mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-3 transition-colors hover:bg-surface-2 hover:text-fg"
+                  >
+                    <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", fold && "-rotate-90")} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => goMail({ scope: account.id, role: "inbox", title: account.label || account.email })}
+                    className="min-w-0 flex-1 pt-0.5 text-left"
+                    title={`${account.label || account.email} 的收件箱`}
+                  >
+                    {/* 名字长了折两行显示全，不再截断 */}
+                    <span className="line-clamp-2 break-all text-xs font-semibold leading-snug text-fg-3">
+                      {account.label || account.email}
+                    </span>
+                  </button>
+                  {account.is_default && (
+                    <span className="mt-1 shrink-0 rounded bg-accent-soft px-1 py-px text-[0.714rem] font-medium text-accent-fg">默认</span>
+                  )}
+                  <AccountStatusDot accountId={account.id} />
+                </div>
+                {!fold && (
+                  <div className="space-y-0.5">
+                    {folders.map((f) => (
+                      <FolderItem key={f.id} folder={f} active={mailActive} alsoActive={false} selection={selection} setSelection={setSelection} />
+                    ))}
+                  </div>
                 )}
-                <AccountStatusDot accountId={account.id} />
               </div>
-              <div className="space-y-0.5">
-                {folders.map((f) => (
-                  <FolderItem key={f.id} folder={f} active={mailActive} alsoActive={false} selection={selection} setSelection={setSelection} />
-                ))}
-              </div>
-            </div>
-          ))}
+            );
+          })}
 
         {accounts.isSuccess && list.length === 0 && (
           <button
             type="button"
             onClick={() => openSettings("accounts")}
-            className="mt-4 w-full rounded-lg border border-dashed border-line px-3 py-3 text-center text-[13px] leading-relaxed text-fg-2 transition-colors hover:border-accent hover:text-accent"
+            className="mt-4 w-full rounded-lg border border-dashed border-line px-3 py-3 text-center text-[0.929rem] leading-relaxed text-fg-2 transition-colors hover:border-accent hover:text-accent"
           >
             还没有添加邮箱
             <span className="mt-0.5 block text-xs text-fg-3">点击添加 163 / QQ / Foxmail / 新浪等</span>
@@ -227,7 +265,7 @@ export function Sidebar() {
         )}
       </nav>
 
-      <div className="flex items-center gap-1 border-t border-line p-2">
+      <div className="flex items-center gap-0.5 border-t border-line p-1.5">
         {navItem(page === "mail", "邮件", <Inbox className="h-4 w-4" />, () => setPage("mail"))}
         {navItem(page === "contacts", "通讯录", <Users className="h-4 w-4" />, () => setPage("contacts"))}
         {navItem(page === "stats", "统计", <ChartColumn className="h-4 w-4" />, () => setPage("stats"))}
@@ -236,7 +274,7 @@ export function Sidebar() {
           title="设置"
           aria-label="设置"
           onClick={() => openSettings("general")}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-fg-2 transition-colors hover:bg-surface-2 hover:text-fg"
+          className="flex h-9 w-8 shrink-0 items-center justify-center rounded-md text-fg-2 transition-colors hover:bg-surface-2 hover:text-fg"
         >
           <Settings className="h-4 w-4" />
         </button>
@@ -259,6 +297,7 @@ function FolderItem({
   selection: Selection;
   setSelection: (s: Selection) => void;
 }) {
+  const setPage = useUi((s) => s.setPage);
   const icon = ROLE_ICON[folder.role] ?? Folder;
   const sel: Selection = { scope: folder.account_id, folderId: folder.id, title: folder.display_name };
   return (
@@ -270,7 +309,11 @@ function FolderItem({
       active={active && (sameSelection(selection, sel) || (alsoActive && sameSelection(selection, INBOX_ALL)))}
       indent
       title={`${folder.display_name} · 共 ${folder.total} 封`}
-      onClick={() => setSelection(sel)}
+      onClick={() => {
+        // 在通讯录/统计页点侧栏也要能跳回邮件
+        setSelection(sel);
+        setPage("mail");
+      }}
     />
   );
 }

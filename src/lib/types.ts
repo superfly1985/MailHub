@@ -181,6 +181,8 @@ export interface Contact {
   hit_count: number;
   first_seen: number;
   last_seen: number;
+  /** 停用后写信联想（快速检索）不再带出，但来往统计照常 */
+  enabled: boolean;
 }
 
 export interface ContactInput {

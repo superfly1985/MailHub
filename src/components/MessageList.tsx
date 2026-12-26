@@ -3,11 +3,17 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   CircleX,
+  Download,
+  ExternalLink,
   FileText,
+  FolderOpen,
+  Forward,
   Inbox,
   MailOpen,
   Paperclip,
   RefreshCw,
+  Reply,
+  ReplyAll,
   Search,
   Star,
   Trash,
@@ -16,15 +22,32 @@ import { useQueryClient } from "@tanstack/react-query";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { Avatar } from "./Avatar";
+import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { Button, EmptyState, Spinner } from "./ui";
 import { cn } from "../lib/cn";
 import { fmtDate, fmtRelative } from "../lib/format";
 import { api } from "../lib/api";
+import { downloadAllAttachments } from "../lib/download";
+import { forwardPrefill, replyAllPrefill, replyPrefill } from "../lib/composePrefill";
 import { useAccounts, useDrafts, useMailActions, useMessages } from "../lib/queries";
-import { toastError, useUi, type QuickFilter } from "../lib/store";
-import type { Draft, MessageSummary } from "../lib/types";
+import { toastError, useUi, type ComposePrefill, type QuickFilter } from "../lib/store";
+import { openReaderWindow } from "../lib/windows";
+import type { Draft, Folder as FolderT, MessageDetail, MessageSummary } from "../lib/types";
 
-const ROW_HEIGHT = 68;
+/** 行高跟着根字号走（窗口宽了字号大，行也高一点），不然虚拟滚动会对不齐 */
+function useRowHeight() {
+  const calc = () => {
+    const fs = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 14;
+    return Math.round(68 * (fs / 14));
+  };
+  const [h, setH] = useState(calc);
+  useEffect(() => {
+    const on = () => setH(calc());
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
+  return h;
+}
 
 const FILTERS: { key: QuickFilter; label: string }[] = [
   { key: "all", label: "全部" },
@@ -77,13 +100,13 @@ function ListHeader() {
   return (
     <div className="shrink-0 border-b border-line">
       <div className="flex h-12 items-center gap-2 px-4">
-        <h1 className="min-w-0 flex-1 truncate text-[15px] font-semibold">{title}</h1>
+        <h1 className="min-w-0 flex-1 truncate text-[1.071rem] font-semibold">{title}</h1>
         {data && <span className="shrink-0 text-xs tabular-nums text-fg-3">{data.total} 封</span>}
         <Button size="sm" variant="ghost" onClick={sync} aria-label="立即同步" title="立即同步">
           <RefreshCw className={cn("h-4 w-4", syncing && "animate-spin-slow")} />
         </Button>
       </div>
-      <div className="flex h-11 items-center gap-2 px-3 pb-2">
+      <div className="flex h-11 items-center gap-2 px-3">
         <div className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md bg-surface-2 px-2.5 focus-within:ring-2 focus-within:ring-accent/30">
           <Search className="h-3.5 w-3.5 shrink-0 text-fg-3" />
           <input
@@ -91,7 +114,7 @@ function ListHeader() {
             onChange={(e) => setQuery(e.target.value)}
             placeholder="搜索邮件，如 from:张三 is:unread"
             spellCheck={false}
-            className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-fg-3"
+            className="min-w-0 flex-1 bg-transparent text-[0.929rem] outline-none placeholder:text-fg-3"
           />
           {query && (
             <button type="button" aria-label="清除搜索" onClick={() => setQuery("")} className="text-fg-3 hover:text-fg">
@@ -106,7 +129,7 @@ function ListHeader() {
               type="button"
               onClick={() => setFilter(f.key)}
               className={cn(
-                "h-6 rounded px-2.5 text-[13px] transition-colors",
+                "h-6 rounded px-2.5 text-[0.929rem] transition-colors",
                 filter === f.key ? "bg-surface font-medium shadow-sm" : "text-fg-2 hover:text-fg",
               )}
             >
@@ -128,6 +151,19 @@ function MessageRows() {
   const accounts = useAccounts();
   const { remove } = useMailActions();
   const showAccount = scope === "all" && (accounts.data?.length ?? 0) > 1;
+  const rowHeight = useRowHeight();
+
+  // 右键菜单：一条列表同时只开一个；"移动到"的文件夹列表懒加载
+  const [menu, setMenu] = useState<{ x: number; y: number; m: MessageSummary; folders: FolderT[] | null } | null>(null);
+  const openMenu = (e: React.MouseEvent, m: MessageSummary) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setMenu({ x: e.clientX, y: e.clientY, m, folders: null });
+    void api
+      .folders(m.account_id)
+      .then((folders) => setMenu((cur) => (cur && cur.m.id === m.id ? { ...cur, folders } : cur)))
+      .catch(() => {});
+  };
 
   const parentRef = useRef<HTMLDivElement>(null);
   const messages = useMemo(() => data?.messages ?? [], [data]);
@@ -137,7 +173,7 @@ function MessageRows() {
   const virtualizer = useVirtualizer({
     count: messages.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => ROW_HEIGHT,
+    estimateSize: () => rowHeight,
     overscan: 10,
   });
 
@@ -156,7 +192,7 @@ function MessageRows() {
       const t = e.target as HTMLElement | null;
       if (t?.closest("input, textarea, select, [contenteditable='true']")) return;
       const ui = useUi.getState();
-      if (ui.compose || ui.settingsOpen || ui.page !== "mail") return;
+      if (ui.settingsOpen || ui.page !== "mail") return;
       const msgs = messagesRef.current;
       if (!msgs.length) return;
       const idx = msgs.findIndex((m) => m.id === ui.selectedId);
@@ -210,9 +246,10 @@ function MessageRows() {
           return (
             <div
               key={m.id}
-              style={{ position: "absolute", top: 0, left: 0, width: "100%", height: ROW_HEIGHT, transform: `translateY(${v.start}px)` }}
+              style={{ position: "absolute", top: 0, left: 0, width: "100%", height: rowHeight, transform: `translateY(${v.start}px)` }}
+              onContextMenu={(e) => openMenu(e, m)}
             >
-              <MessageRow message={m} selected={m.id === selectedId} showAccount={showAccount} onSelect={() => select(m.id)} />
+              <MessageRow message={m} selected={m.id === selectedId} showAccount={showAccount} onSelect={() => select(m.id)} onOpenWindow={() => openReaderWindow(m.id)} />
             </div>
           );
         })}
@@ -224,8 +261,59 @@ function MessageRows() {
           </Button>
         </div>
       )}
+      {menu && <MessageContextMenu menu={menu} onClose={() => setMenu(null)} />}
     </div>
   );
+}
+
+/** 右键菜单：回复、转发、移动、已读、星标、删除、独立窗口打开 */
+function MessageContextMenu({
+  menu,
+  onClose,
+}: {
+  menu: { x: number; y: number; m: MessageSummary; folders: FolderT[] | null };
+  onClose: () => void;
+}) {
+  const openCompose = useUi((s) => s.openCompose);
+  const { setFlags, remove, move } = useMailActions();
+  const m = menu.m;
+
+  // 回复/转发要先拿到全文（引用原文、附件），点下去才去取
+  const withDetail = (build: (d: MessageDetail) => ComposePrefill | Promise<ComposePrefill>) => async () => {
+    try {
+      const d = await api.message(m.id);
+      openCompose(await build(d));
+    } catch (e) {
+      toastError(e);
+    }
+  };
+
+  const items: MenuItem[] = [
+    { icon: <Reply />, label: "回复", onClick: withDetail(replyPrefill) },
+    { icon: <ReplyAll />, label: "全部回复", onClick: withDetail(replyAllPrefill) },
+    { icon: <Forward />, label: "转发", onClick: withDetail(forwardPrefill) },
+    { separator: true, label: "" },
+    { icon: <ExternalLink />, label: "在独立窗口中打开", onClick: () => openReaderWindow(m.id) },
+    { separator: true, label: "" },
+    {
+      icon: <FolderOpen />,
+      label: "移动到",
+      sub: (menu.folders ?? [])
+        .filter((f) => f.id !== m.folder_id)
+        .map((f) => ({ label: f.display_name, onClick: () => void move([m.id], f.id) })),
+    },
+    { icon: <MailOpen />, label: m.unread ? "标为已读" : "标为未读", onClick: () => void setFlags([m.id], { unread: !m.unread }) },
+    { icon: <Star />, label: m.starred ? "取消星标" : "星标", onClick: () => void setFlags([m.id], { starred: !m.starred }) },
+    { separator: true, label: "" },
+    {
+      icon: <Trash />,
+      label: m.folder_role === "trash" ? "彻底删除" : "删除",
+      danger: true,
+      onClick: () => void remove([m.id], m.folder_role === "trash"),
+    },
+  ];
+
+  return <ContextMenu x={menu.x} y={menu.y} items={items} onClose={onClose} />;
 }
 
 const MessageRow = memo(function MessageRow({
@@ -233,11 +321,14 @@ const MessageRow = memo(function MessageRow({
   selected,
   showAccount,
   onSelect,
+  onOpenWindow,
 }: {
   message: MessageSummary;
   selected: boolean;
   showAccount: boolean;
   onSelect: () => void;
+  /** 双击 = 在独立窗口里读 */
+  onOpenWindow: () => void;
 }) {
   const { setFlags, remove } = useMailActions();
   const outgoing = m.folder_role === "sent";
@@ -248,11 +339,21 @@ const MessageRow = memo(function MessageRow({
     : m.from_name || m.from_email;
   const whoEmail = outgoing ? m.to[0]?.email ?? "" : m.from_email;
 
+  const download = async () => {
+    try {
+      const d = await api.message(m.id);
+      await downloadAllAttachments(d.attachments);
+    } catch (e) {
+      toastError(e);
+    }
+  };
+
   return (
     <div
       role="option"
       aria-selected={selected}
       onClick={onSelect}
+      onDoubleClick={onOpenWindow}
       className={cn(
         "group relative flex cursor-default gap-2.5 border-b border-line/60 px-3 py-2.5 transition-colors duration-75",
         selected ? "bg-accent-soft" : "hover:bg-surface-2/70",
@@ -280,7 +381,7 @@ const MessageRow = memo(function MessageRow({
         <div className="flex items-center gap-2">
           <span className={cn("min-w-0 truncate text-sm", m.unread ? "font-semibold text-fg" : "text-fg-2")}>{who}</span>
           {showAccount && m.account_label && (
-            <span className="max-w-28 shrink-0 truncate rounded bg-surface-2 px-1.5 py-px text-[11px] text-fg-3" title={m.account_email}>
+            <span className="max-w-28 shrink-0 truncate rounded bg-surface-2 px-1.5 py-px text-[0.786rem] text-fg-3" title={m.account_email}>
               {m.account_label}
             </span>
           )}
@@ -292,13 +393,24 @@ const MessageRow = memo(function MessageRow({
             {m.subject || "(无主题)"}
           </span>
         </div>
-        <div className="truncate text-[13px] leading-5 text-fg-3">{m.snippet}</div>
+        <div className="truncate text-[0.929rem] leading-5 text-fg-3">{m.snippet}</div>
       </div>
 
       <div
         className="absolute right-9 top-2 hidden items-center gap-0.5 rounded-md border border-line bg-surface p-0.5 shadow-sm group-hover:flex"
         onClick={(e) => e.stopPropagation()}
       >
+        {m.has_attachments && (
+          <button
+            type="button"
+            title="下载附件"
+            aria-label="下载附件"
+            onClick={() => void download()}
+            className="flex h-6 w-6 items-center justify-center rounded text-fg-2 hover:bg-surface-2 hover:text-fg"
+          >
+            <Download className="h-3.5 w-3.5" />
+          </button>
+        )}
         <button
           type="button"
           title={m.unread ? "标为已读" : "标为未读"}
@@ -372,7 +484,7 @@ function DraftList() {
                   <span className="min-w-0 truncate text-sm font-medium">{d.subject || "(无主题)"}</span>
                   <span className="ml-auto shrink-0 text-xs text-fg-3">{fmtRelative(d.updated_at)}</span>
                 </div>
-                <div className="truncate text-[13px] text-fg-2">
+                <div className="truncate text-[0.929rem] text-fg-2">
                   发给 {to}
                   {d.attachments.length > 0 && <span className="ml-2 text-fg-3">· {d.attachments.length} 个附件</span>}
                 </div>

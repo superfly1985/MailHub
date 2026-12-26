@@ -13,6 +13,7 @@ import { useEffect, useState } from "react";
 
 import { api } from "./api";
 import { toastError, useUi } from "./store";
+import { finishCompose, notifyIfPopout } from "./windows";
 import type { MsgFilter, SendRequest } from "./types";
 
 export const useAccounts = () => useQuery({ queryKey: ["accounts"], queryFn: api.accounts });
@@ -107,6 +108,8 @@ export function useMailActions() {
 
   const finish = async (r: { warning: string | null }) => {
     await refreshLists(qc);
+    // 在独立窗口里操作的，主窗口的列表也要跟上
+    void notifyIfPopout();
     if (r.warning) pushToast({ kind: "warning", text: r.warning });
   };
 
@@ -150,14 +153,14 @@ export function useMailActions() {
 
 export const useSendMail = () => {
   const qc = useQueryClient();
-  const closeCompose = useUi((s) => s.closeCompose);
   const pushToast = useUi((s) => s.pushToast);
   return useMutation({
     mutationFn: (req: SendRequest) => api.send(req),
     onSuccess: async (r) => {
-      closeCompose();
-      pushToast({ kind: "success", text: "已发送", detail: r.warning ?? undefined });
+      // 写信是独立窗口：发完收起窗口，让所有窗口的列表刷新
       await refreshLists(qc);
+      pushToast({ kind: "success", text: "已发送", detail: r.warning ?? undefined });
+      await finishCompose();
     },
     onError: toastError,
   });
@@ -189,6 +192,27 @@ export const useContacts = (search: string, source: string) =>
   });
 
 export const useContactCounts = () => useQuery({ queryKey: ["contacts", "counts"], queryFn: api.contactCounts });
+
+/** 停用/启用联系人：停用后写信联想不再带出 */
+export const useSetContactEnabled = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) => api.setContactEnabled(id, enabled),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["contacts"] }),
+    onError: toastError,
+  });
+};
+
+/** 现有的全部分组：编辑联系人时下拉选用 */
+export const useContactGroups = () =>
+  useQuery({
+    queryKey: ["contacts", "groups"],
+    queryFn: async () => {
+      const all = await api.contacts({});
+      return [...new Set(all.map((c) => c.group).filter((g) => g.trim()))];
+    },
+    staleTime: 60_000,
+  });
 
 export const useStats = (days: number, accountId?: string) =>
   useQuery({

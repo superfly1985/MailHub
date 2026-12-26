@@ -46,6 +46,7 @@ pub fn run() {
         .register_uri_scheme_protocol(protocol::SCHEME, protocol::handle)
         .invoke_handler(tauri::generate_handler![
             commands::api,
+            commands::open_window,
             commands::open_attachment,
             commands::show_in_folder,
             commands::pick_attachments,
@@ -57,8 +58,14 @@ pub fn run() {
         ])
         .setup(move |app| boot(app.handle().clone(), silent))
         .on_window_event(|window, event| {
-            // 关窗口 = 收进托盘，邮件照常收（设置里可以改）
             if let WindowEvent::CloseRequested { api, .. } = event {
+                // 写信窗口点 X 只是收起来：内容留在窗口里，草稿照常自动保存，发送后自动收起
+                if window.label().starts_with("compose") {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    return;
+                }
+                // 关主窗口 = 收进托盘，邮件照常收（设置里可以改）
                 let minimize = window
                     .app_handle()
                     .try_state::<AppState>()

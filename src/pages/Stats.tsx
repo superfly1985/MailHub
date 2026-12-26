@@ -24,7 +24,7 @@ export function Stats() {
   return (
     <section className="flex min-w-0 flex-1 flex-col bg-surface">
       <div className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-4">
-        <h1 className="text-[15px] font-semibold">统计</h1>
+        <h1 className="text-[1.071rem] font-semibold">统计</h1>
         <div className="flex rounded-md bg-surface-2 p-0.5">
           {RANGES.map((r) => (
             <button
@@ -32,7 +32,7 @@ export function Stats() {
               type="button"
               onClick={() => setDays(r)}
               className={cn(
-                "h-6 rounded px-2.5 text-[13px] transition-colors",
+                "h-6 rounded px-2.5 text-[0.929rem] transition-colors",
                 days === r ? "bg-surface font-medium shadow-sm" : "text-fg-2 hover:text-fg",
               )}
             >
@@ -43,7 +43,7 @@ export function Stats() {
         <select
           value={accountId}
           onChange={(e) => setAccountId(e.target.value)}
-          className="h-7 rounded-md border border-line bg-surface px-2 text-[13px] outline-none focus:border-accent"
+          className="h-7 rounded-md border border-line bg-surface px-2 text-[0.929rem] outline-none focus:border-accent"
         >
           <option value="">全部账号</option>
           {(accounts.data ?? []).map((a) => (
@@ -85,7 +85,7 @@ export function Stats() {
 
             <Card title="来往最多" subtitle="点一位直接看和他的邮件">
               {d.top_senders.length === 0 ? (
-                <div className="py-6 text-center text-[13px] text-fg-3">还没有数据</div>
+                <div className="py-6 text-center text-[0.929rem] text-fg-3">还没有数据</div>
               ) : (
                 <ol className="divide-y divide-line/60">
                   {d.top_senders.map((s, i) => (
@@ -104,7 +104,7 @@ export function Stats() {
 function Kpi({ label, value, hint, accent }: { label: string; value: number; hint?: string; accent?: boolean }) {
   return (
     <div className="rounded-lg border border-line bg-surface p-4">
-      <div className="text-[13px] text-fg-2">{label}</div>
+      <div className="text-[0.929rem] text-fg-2">{label}</div>
       <div className={cn("mt-1 text-2xl font-semibold tabular-nums", accent ? "text-accent" : "text-fg")}>{value.toLocaleString()}</div>
       {hint && <div className="mt-0.5 text-xs text-fg-3">{hint}</div>}
     </div>
@@ -190,7 +190,7 @@ function Histogram({ values, labels, highlightEvery = 0 }: { values: number[]; l
             className={cn("w-full rounded-t-sm transition-all", v > 0 ? "bg-accent" : "bg-surface-2")}
             style={{ height: `${(v / max) * 100}%`, minHeight: 2, opacity: highlightEvery && i % highlightEvery !== 0 ? 0.75 : 1 }}
           />
-          <span className={cn("text-[10px]", highlightEvery && i % highlightEvery !== 0 ? "invisible" : "text-fg-3")}>{labels[i]}</span>
+          <span className={cn("text-[0.714rem]", highlightEvery && i % highlightEvery !== 0 ? "invisible" : "text-fg-3")}>{labels[i]}</span>
         </div>
       ))}
     </div>
@@ -233,7 +233,7 @@ function SenderRow({ rank, sender, max }: { rank: number; sender: { name: string
           </div>
         </div>
         <span className="shrink-0 text-sm tabular-nums text-fg-2">{sender.count}</span>
-        {sender.unread > 0 && <span className="shrink-0 rounded-full bg-danger px-1.5 text-[11px] font-medium leading-4 text-white">{sender.unread} 未读</span>}
+        {sender.unread > 0 && <span className="shrink-0 rounded-full bg-danger px-1.5 text-[0.786rem] font-medium leading-4 text-white">{sender.unread} 未读</span>}
         <ArrowLeft className="h-4 w-4 shrink-0 -rotate-180 text-fg-3 opacity-0 transition-opacity group-hover:opacity-100" />
       </button>
     </li>

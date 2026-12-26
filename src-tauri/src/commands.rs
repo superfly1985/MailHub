@@ -156,6 +156,34 @@ pub fn restart_app(app: AppHandle) {
     app.restart();
 }
 
+/// 打开独立窗口：写信、阅读。界面通过 `?w=` 查询参数知道自己是哪种窗口。
+/// 已存在就拿到前台，不重复开。
+#[tauri::command]
+pub async fn open_window(app: AppHandle, kind: String, arg: Option<String>) -> Result<(), ApiFailure> {
+    use tauri::{WebviewUrl, WebviewWindowBuilder};
+
+    let arg = arg.unwrap_or_default();
+    // arg：写信 = 这次写信的序号（一次写信一个窗口，互不打扰）；阅读 = 邮件 id
+    let (label, title, query, w, h) = match kind.as_str() {
+        "compose" => (format!("compose-{arg}"), "写信", format!("index.html?w=compose&arg={arg}"), 980.0, 700.0),
+        "reader" => (format!("reader-{arg}"), "邮件阅读", format!("index.html?w=reader&arg={arg}"), 940.0, 680.0),
+        _ => return Err(ApiFailure::new("config", format!("未知窗口类型 {kind}"))),
+    };
+    if let Some(win) = app.get_webview_window(&label) {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        return Ok(());
+    }
+    WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(query.into()))
+        .title(title)
+        .inner_size(w, h)
+        .min_inner_size(620.0, 460.0)
+        .build()
+        .map_err(|e| ApiFailure::new("general", format!("打开窗口失败: {e}")))?;
+    Ok(())
+}
+
 #[derive(Serialize)]
 pub struct AppInfo {
     pub version: String,

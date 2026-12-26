@@ -27,7 +27,7 @@ const BUTTON_VARIANT: Record<ButtonVariant, string> = {
 };
 
 const BUTTON_SIZE: Record<ButtonSize, string> = {
-  sm: "h-7 gap-1 px-2.5 text-[13px]",
+  sm: "h-7 gap-1 px-2.5 text-[0.929rem]",
   md: "h-8 gap-1.5 px-3 text-sm",
 };
 
@@ -118,7 +118,7 @@ export function Select({ className, children, ...props }: SelectHTMLAttributes<H
 export function Field({ label, hint, children, className }: { label: string; hint?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <label className={cn("block", className)}>
-      <span className="mb-1.5 block text-[13px] text-fg-2">{label}</span>
+      <span className="mb-1.5 block text-[0.929rem] text-fg-2">{label}</span>
       {children}
       {hint && <span className="mt-1.5 block text-xs leading-relaxed text-fg-3">{hint}</span>}
     </label>
@@ -142,7 +142,7 @@ export function Toggle({ checked, onChange, label, disabled }: { checked: boolea
       <span
         className={cn(
           "absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all duration-150",
-          checked ? "left-[18px]" : "left-0.5",
+          checked ? "left-[1.286rem]" : "left-0.5",
         )}
       />
     </button>
@@ -231,7 +231,7 @@ export function Modal({
       >
         {title !== undefined && (
           <div className="flex h-12 shrink-0 items-center justify-between border-b border-line px-5">
-            <div className="text-[15px] font-semibold">{title}</div>
+            <div className="text-[1.071rem] font-semibold">{title}</div>
             <IconButton label="关闭" onClick={onClose}>
               <X className="h-4 w-4" />
             </IconButton>
@@ -251,8 +251,8 @@ export function EmptyState({ icon, title, hint, action }: { icon?: ReactNode; ti
   return (
     <div className="flex h-full flex-col items-center justify-center gap-2 px-8 text-center">
       {icon && <div className="mb-1 text-fg-3 [&>svg]:h-10 [&>svg]:w-10">{icon}</div>}
-      <div className="text-[15px] font-medium text-fg-2">{title}</div>
-      {hint && <div className="max-w-sm text-[13px] leading-relaxed text-fg-3">{hint}</div>}
+      <div className="text-[1.071rem] font-medium text-fg-2">{title}</div>
+      {hint && <div className="max-w-sm text-[0.929rem] leading-relaxed text-fg-3">{hint}</div>}
       {action && <div className="mt-3">{action}</div>}
     </div>
   );
@@ -290,7 +290,19 @@ export function Toasts() {
         >
           <div className="min-w-0 flex-1">
             <div className="truncate text-sm font-medium">{t.text}</div>
-            {t.detail && <div className="mt-0.5 line-clamp-2 text-[13px] leading-snug text-fg-2">{t.detail}</div>}
+            {t.detail && <div className="mt-0.5 line-clamp-2 text-[0.929rem] leading-snug text-fg-2">{t.detail}</div>}
+            {t.action && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  t.action!.run();
+                }}
+                className="mt-1 rounded px-1.5 py-0.5 text-xs font-medium text-accent-fg hover:bg-accent-soft"
+              >
+                {t.action.label}
+              </button>
+            )}
           </div>
           <button
             type="button"
@@ -321,12 +333,12 @@ export function CopyBox({ label, text }: { label: string; text: string }) {
   return (
     <div className="rounded-lg border border-line bg-surface-2/60 p-3">
       <div className="mb-2 flex items-center justify-between">
-        <span className="text-[13px] text-fg-2">{label}</span>
+        <span className="text-[0.929rem] text-fg-2">{label}</span>
         <Button size="sm" variant="ghost" onClick={copy}>
           复制
         </Button>
       </div>
-      <pre className="select-text max-h-56 overflow-auto whitespace-pre-wrap break-all font-mono text-[12.5px] leading-relaxed">{text}</pre>
+      <pre className="select-text max-h-56 overflow-auto whitespace-pre-wrap break-all font-mono text-[0.893rem] leading-relaxed">{text}</pre>
     </div>
   );
 }

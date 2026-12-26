@@ -86,7 +86,7 @@ export function AddressInput({
         {value.map((a, i) => (
           <span
             key={`${a.email}-${i}`}
-            className="flex max-w-full items-center gap-1 rounded bg-accent-soft py-px pl-2 pr-0.5 text-[13px] text-accent-fg"
+            className="flex max-w-full items-center gap-1 rounded bg-accent-soft py-px pl-2 pr-0.5 text-[0.929rem] text-accent-fg"
           >
             <span className="truncate" title={a.email}>
               {a.name || a.email}
@@ -123,7 +123,7 @@ export function AddressInput({
               if (text.trim()) commit(text);
             }, 120);
           }}
-          className="min-w-40 flex-1 bg-transparent px-1 py-0.5 text-[13px] outline-none placeholder:text-fg-3"
+          className="min-w-40 flex-1 bg-transparent px-1 py-0.5 text-[0.929rem] outline-none placeholder:text-fg-3"
         />
       </div>
       {list.length > 0 && (
@@ -138,7 +138,7 @@ export function AddressInput({
                 setText("");
                 setTyping(false);
               }}
-              className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] ${
+              className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[0.929rem] ${
                 i === active ? "bg-accent-soft" : "hover:bg-surface-2"
               }`}
             >
