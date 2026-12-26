@@ -13,6 +13,8 @@ Group=mailhub-backup
 ExecStart=/srv/mailhub-backup/mailhub-backupd
 # 默认监听 127.0.0.1:9224，数据库 /srv/mailhub-backup/backup.db
 Environment=MAILHUB_BACKUP_DB=/srv/mailhub-backup/backup.db
+# 注册必须带邀请码（防滥用）；邀请码用 admin-invite 在服务器上手动生成
+Environment=MAILHUB_BACKUP_INVITE_REQUIRED=1
 Restart=on-failure
 RestartSec=5
 UMask=0077
