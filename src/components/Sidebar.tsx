@@ -14,13 +14,15 @@ import {
   Trash,
   Users,
 } from "lucide-react";
-import { Fragment, useState, type ComponentType, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ComponentType, type ReactNode } from "react";
 
 import { cn } from "../lib/cn";
+import { system } from "../lib/api";
 import { folderDisplayName, fmtRelative } from "../lib/format";
 import { loadPref, savePref } from "../lib/prefs";
 import { useAccounts, useAllFolders, useDrafts } from "../lib/queries";
 import { INBOX_ALL, type Selection, useUi } from "../lib/store";
+import { useUpdate } from "../lib/updater";
 import type { Folder as FolderT, FolderRole } from "../lib/types";
 import { IconButton } from "./ui";
 
@@ -129,6 +131,13 @@ export function Sidebar() {
   const setPage = useUi((s) => s.setPage);
   const openCompose = useUi((s) => s.openCompose);
   const openSettings = useUi((s) => s.openSettings);
+  // 标题旁的版本号：有更新时带红点，点击直达设置里的更新区块
+  const openUpdateSection = useUi((s) => s.openUpdateSection);
+  const updateAvailable = useUpdate((s) => s.phase === "available");
+  const [version, setVersion] = useState("");
+  useEffect(() => {
+    void system.info().then((i) => setVersion(i.version)).catch(() => {});
+  }, []);
   // 每个账号的文件夹列表可以单独折叠，记住上次的取舍
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => loadPref("collapsed-accounts", {}));
   const toggle = (id: string) =>
@@ -171,6 +180,15 @@ export function Sidebar() {
       <div className="flex items-center gap-2.5 px-4 pb-1 pt-4">
         <Logo />
         <span className="text-[1.071rem] font-semibold tracking-tight">MailHub</span>
+        <button
+          type="button"
+          onClick={() => openUpdateSection()}
+          title={updateAvailable ? "有新版本，点击查看" : undefined}
+          className="relative -ml-1 rounded px-1 py-0.5 text-xs text-fg-3 transition-colors hover:bg-surface-2 hover:text-fg-2"
+        >
+          {version ? `v${version}` : ""}
+          {updateAvailable && <span className="absolute right-0 top-0.5 h-1.5 w-1.5 rounded-full bg-danger" />}
+        </button>
         {/* 设置挪到标题旁：底栏三个带字的标签加齿轮挤不下，活性底色会贴住文字 */}
         <IconButton label="设置" onClick={() => openSettings("general")} className="ml-auto">
           <Settings className="h-4 w-4" />

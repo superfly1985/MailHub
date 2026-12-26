@@ -11,6 +11,7 @@ import { loadPref, savePref } from "./lib/prefs";
 import { useAccounts, useSettings } from "./lib/queries";
 import { useTheme } from "./lib/theme";
 import { useUi } from "./lib/store";
+import { useUpdate } from "./lib/updater";
 import { Contacts } from "./pages/Contacts";
 import { Stats } from "./pages/Stats";
 
@@ -25,6 +26,14 @@ export default function App() {
   const selectedId = useUi((s) => s.selectedId);
   const accounts = useAccounts();
   const greeted = useRef(false);
+
+  // 启动后静默检查一次更新：只查不下载，失败不打扰（红点靠它点亮）
+  useEffect(() => {
+    const t = setTimeout(() => {
+      void useUpdate.getState().runCheck({ silent: true });
+    }, 4000);
+    return () => clearTimeout(t);
+  }, []);
 
   // 第一次打开、一个账号都没有：直接带到添加页
   useEffect(() => {

@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
-import { check, type Update } from "@tauri-apps/plugin-updater";
+import { type Update } from "@tauri-apps/plugin-updater";
 import { Archive, ArchiveRestore, CloudDownload, CloudOff, FolderInput, FolderPlus, KeyRound, LogIn, LogOut, Pencil, Plus, RefreshCw, Settings, ShieldCheck, Trash, Trash2, TriangleAlert, UserPlus, Users } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -13,6 +13,7 @@ import { api, system } from "../lib/api";
 import { cn } from "../lib/cn";
 import { fmtRelative } from "../lib/format";
 import { useAccounts, usePresets, useSettings } from "../lib/queries";
+import { useUpdate } from "../lib/updater";
 import { toastError, useUi, type SettingsTab } from "../lib/store";
 import type { Account, AppInfo, AppSettings, McpConfig, OnlineRegisterResult, OnlineStatus, StorageInfo } from "../lib/types";
 
@@ -62,6 +63,7 @@ export function SettingsModal() {
 // ---------- 通用 ----------
 
 function GeneralTab() {
+  const jump = useUi((s) => s.updateSectionJump);
   const { data } = useSettings();
   const qc = useQueryClient();
   const pushToast = useUi((s) => s.pushToast);
@@ -69,6 +71,19 @@ function GeneralTab() {
   useEffect(() => {
     if (data && !form) setForm(data);
   }, [data, form]);
+  // 侧栏点版本号进来：弹窗渲染好之后把「更新」区块滚到可视区
+  useEffect(() => {
+    if (jump === 0) return;
+    let tries = 0;
+    const t = setInterval(() => {
+      const el = document.getElementById("update-section");
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+        clearInterval(t);
+      } else if (++tries > 10) clearInterval(t);
+    }, 100);
+    return () => clearInterval(t);
+  }, [jump]);
   if (!form) return null;
   const set = <K extends keyof AppSettings>(k: K, v: AppSettings[K]) => setForm({ ...form, [k]: v });
 
@@ -163,9 +178,9 @@ function GeneralTab() {
   );
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({ title, children, id }: { title: string; children: ReactNode; id?: string }) {
   return (
-    <section>
+    <section id={id}>
       <h3 className="mb-3 border-b border-line pb-2 text-[0.929rem] font-semibold text-fg-3">{title}</h3>
       <div className="space-y-1">{children}</div>
     </section>
@@ -227,56 +242,43 @@ function DataInfo() {
 }
 
 // ---------- 更新 ----------
-
-type UpdateState =
-  | { kind: "idle" }
-  | { kind: "checking" }
-  | { kind: "latest" }
-  | { kind: "error"; message: string }
-  | { kind: "available"; update: Update; total: number | null }
-  | { kind: "downloading"; got: number; total: number | null }
-  | { kind: "installed" };
+// 检查状态放在 src/lib/updater.ts 全局共享：侧栏版本号的红点也读它
 
 function fmtMB(n: number): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
 function UpdateSection() {
-  const [state, setState] = useState<UpdateState>({ kind: "idle" });
+  const phase = useUpdate((s) => s.phase);
+  const update = useUpdate((s) => s.update);
+  const error = useUpdate((s) => s.error);
+  const runCheck = useUpdate((s) => s.runCheck);
   const pushToast = useUi((s) => s.pushToast);
+  // 下载安装是本组件的事：进行中的进度和装完待重启都是局部状态
+  const [install, setInstall] = useState<null | { got: number; total: number | null } | "done">(null);
+  // 「暂不更新」只收起这一块：红点保留，再点检查更新会重新展开
+  const [dismissed, setDismissed] = useState(false);
 
-  const runCheck = async () => {
-    setState({ kind: "checking" });
+  const startInstall = async (u: Update) => {
+    setInstall({ got: 0, total: null });
     try {
-      const found = await check();
-      if (!found) setState({ kind: "latest" });
-      else setState({ kind: "available", update: found, total: null });
-    } catch (e) {
-      setState({ kind: "error", message: e instanceof Error ? e.message : String(e) });
-    }
-  };
-
-  const install = async (update: Update) => {
-    setState({ kind: "downloading", got: 0, total: null });
-    try {
-      await update.downloadAndInstall((event) => {
+      await u.downloadAndInstall((event) => {
         switch (event.event) {
           case "Started":
-            setState({ kind: "downloading", got: 0, total: event.data.contentLength ?? null });
+            setInstall({ got: 0, total: event.data.contentLength ?? null });
             break;
           case "Progress":
             // setState 的函数形态：同一个事件风暴里拿到的 got 永远是最新值
-            setState((s) =>
-              s.kind === "downloading" ? { kind: "downloading", got: s.got + event.data.chunkLength, total: s.total } : s,
-            );
+            setInstall((s) => (s && s !== "done" ? { got: s.got + event.data.chunkLength, total: s.total } : s));
             break;
           case "Finished":
             break;
         }
       });
-      setState({ kind: "installed" });
+      setInstall("done");
     } catch (e) {
-      setState({ kind: "error", message: e instanceof Error ? e.message : String(e) });
+      setInstall(null);
+      toastError(e);
     }
   };
 
@@ -288,74 +290,74 @@ function UpdateSection() {
   };
 
   return (
-    <Section title="更新">
+    <Section title="更新" id="update-section">
       <div className="space-y-3 text-[0.929rem]">
-        {state.kind === "idle" && (
+        {(phase === "never" || (phase === "available" && dismissed)) && (
           <div className="flex items-center gap-3">
             <Button size="sm" onClick={() => void runCheck()}>
               <RefreshCw className="h-3.5 w-3.5" />
               检查更新
             </Button>
-            <span className="text-xs text-fg-3">不自动下载，检查到新版本后由你决定是否安装</span>
+            <span className="text-xs text-fg-3">启动时会自动检查一次；不自动下载，装不装由你决定</span>
           </div>
         )}
-        {state.kind === "checking" && (
+        {phase === "checking" && (
           <div className="flex items-center gap-3 text-fg-2">
             <RefreshCw className="h-3.5 w-3.5 animate-spin" />
             正在检查更新…
           </div>
         )}
-        {state.kind === "latest" && (
+        {phase === "latest" && (
           <div className="flex items-center gap-3">
             <span className="text-fg-2">已是最新版本</span>
-            <Button size="sm" variant="ghost" onClick={() => setState({ kind: "idle" })}>
+            <Button size="sm" variant="ghost" onClick={() => void runCheck()}>
               再查一次
             </Button>
           </div>
         )}
-        {state.kind === "error" && (
+        {phase === "error" && (
           <div className="space-y-2">
-            <div className="text-danger">检查失败：{state.message}</div>
+            <div className="text-danger">检查失败：{error}</div>
             <Button size="sm" onClick={() => void runCheck()}>
               重试
             </Button>
           </div>
         )}
-        {state.kind === "available" && (
+        {phase === "available" && update && !dismissed && (
           <div className="space-y-2">
             <div className="text-fg-2">
-              新版本 <span className="font-medium text-fg">{state.update.version}</span>
-              {state.total != null && <span className="ml-2 text-xs text-fg-3">{fmtMB(state.total)}</span>}
+              新版本 <span className="font-medium text-fg">{update.version}</span>
+              {install && install !== "done" && install.total != null && <span className="ml-2 text-xs text-fg-3">{fmtMB(install.total)}</span>}
             </div>
-            {state.update.body && (
+            {update.body && (
               <div className="max-h-32 whitespace-pre-wrap overflow-y-auto rounded-md bg-surface-2 px-3 py-2 text-xs leading-relaxed text-fg-3">
-                {state.update.body}
+                {update.body}
               </div>
             )}
-            <div className="flex items-center gap-3">
-              <Button size="sm" variant="primary" onClick={() => void install(state.update)}>
-                <CloudDownload className="h-3.5 w-3.5" />
-                下载并安装
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => setState({ kind: "idle" })}>
-                暂不更新
-              </Button>
-            </div>
-          </div>
-        )}
-        {state.kind === "downloading" && (
-          <div className="text-fg-2">
-            正在下载安装… {fmtMB(state.got)}
-            {state.total != null && ` / ${fmtMB(state.total)}`}
-            <span className="ml-2 text-xs text-fg-3">装好后会提示重启</span>
-          </div>
-        )}
-        {state.kind === "installed" && (
-          <div className="flex items-center gap-3">
-            <span className="text-fg-2">安装完成，重启后生效</span>
-            <Button size="sm" variant="primary" onClick={restart}>
-              立即重启
-            </Button>
+            {install === "done" ? (
+              <div className="flex items-center gap-3">
+                <span className="text-fg-2">安装完成，重启后生效</span>
+                <Button size="sm" variant="primary" onClick={restart}>
+                  立即重启
+                </Button>
+              </div>
+            ) : install ? (
+              <div className="text-fg-2">
+                正在下载安装… {fmtMB(install.got)}
+                {install.total != null && ` / ${fmtMB(install.total)}`}
+                <span className="ml-2 text-xs text-fg-3">装好后会提示重启</span>
+              </div>
+            ) : (
+              <div className="flex items-center gap-3">
+                <Button size="sm" variant="primary" onClick={() => void startInstall(update)}>
+                  <CloudDownload className="h-3.5 w-3.5" />
+                  下载并安装
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setDismissed(true)}>
+                  暂不更新
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </div>
