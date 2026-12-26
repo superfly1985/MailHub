@@ -45,11 +45,14 @@ export function SettingsModal() {
             </button>
           ))}
         </div>
-        <div className="min-w-0 flex-1 overflow-y-auto p-6">
-          {tab === "general" && <GeneralTab />}
-          {tab === "accounts" && <AccountsTab />}
-          {tab === "mcp" && <McpTab />}
-        </div>
+        {tab === "general" ? (
+          <GeneralTab />
+        ) : (
+          <div className="min-w-0 flex-1 overflow-y-auto p-6">
+            {tab === "accounts" && <AccountsTab />}
+            {tab === "mcp" && <McpTab />}
+          </div>
+        )}
       </div>
     </Modal>
   );
@@ -79,7 +82,10 @@ function GeneralTab() {
   };
 
   return (
-    <div className="mx-auto max-w-xl space-y-6">
+    // 保存条钉在弹窗底边、滚动区独立：原来 sticky 悬在带底部内边距的滚动区里，
+    // 条下面会露出还没滚到的正文
+    <div className="flex h-full min-w-0 flex-1 flex-col">
+      <div className="mx-auto min-h-0 w-full max-w-xl flex-1 space-y-6 overflow-y-auto px-6 py-6">
       <Section title="外观">
         <div className="grid grid-cols-2 gap-4">
           <Field label="主题">
@@ -143,8 +149,9 @@ function GeneralTab() {
       <BackupSection />
 
       <CloudAccountSection />
+      </div>
 
-      <div className="sticky bottom-0 flex justify-end gap-2 border-t border-line bg-surface py-3">
+      <div className="shrink-0 border-t border-line bg-surface px-6 py-3 text-right">
         <Button variant="primary" onClick={() => void save()}>
           保存
         </Button>
@@ -631,7 +638,8 @@ function McpTab() {
 
       <div>
         <div className="mb-2 text-[0.929rem] font-semibold text-fg-3">助手可以调用的工具</div>
-        <div className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-[0.929rem]">
+        {/* 一行一个，工具名固定列宽对齐——两列网格挤在一起不好扫读 */}
+        <div className="space-y-1 text-[0.929rem]">
           {[
             ["mail_accounts", "列出账号、未读数、连接状态"],
             ["mail_list", "按文件夹列邮件（未读 / 星标 / 附件）"],
@@ -645,9 +653,9 @@ function McpTab() {
             ["mail_save_attachment", "把附件存到指定位置"],
             ["mail_backup", "云端账号：注册登录、备份同步、恢复"],
           ].map(([name, desc]) => (
-            <div key={name} className="flex gap-2">
-              <code className="shrink-0 rounded bg-surface-2 px-1.5 py-px font-mono text-[0.857rem] text-accent-fg">{name}</code>
-              <span className="text-fg-2">{desc}</span>
+            <div key={name} className="flex items-center gap-3 rounded-md px-2 py-1.5 hover:bg-surface-2/60">
+              <code className="w-48 shrink-0 truncate rounded bg-surface-2 px-2 py-0.5 font-mono text-[0.857rem] text-accent-fg">{name}</code>
+              <span className="min-w-0 text-fg-2">{desc}</span>
             </div>
           ))}
         </div>

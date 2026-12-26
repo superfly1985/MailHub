@@ -351,6 +351,8 @@ const MessageRow = memo(function MessageRow({
         selected ? "bg-accent-soft" : "hover:bg-surface-2/70",
       )}
     >
+      {/* 未读竖条：光靠字重和颜色区分已读未读不够醒目 */}
+      {m.unread && <span className="absolute inset-y-0 left-0 w-[3px] shrink-0 bg-accent" aria-hidden />}
       <button
         type="button"
         aria-label={m.starred ? "取消星标" : "标为星标"}

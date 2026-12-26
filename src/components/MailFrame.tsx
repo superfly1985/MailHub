@@ -22,7 +22,8 @@ pre, code, kbd { font-family: "Cascadia Mono", Consolas, monospace; font-size: 1
 pre { white-space: pre-wrap; }
 table { max-width: 100%; }
 hr { border: 0; border-top: 1px solid #e2e4e8; margin: 16px 0; }
-.plain { margin: 0; white-space: pre-wrap; font-family: inherit; }
+/* 纯文本邮件没有自带样式，不垫内边距的话文字会顶到卡片边缘 */
+.plain { margin: 0; white-space: pre-wrap; font-family: inherit; padding: 12px 16px; line-height: 1.6; }
 `;
 
 function buildDoc(body: string, remote: boolean) {
