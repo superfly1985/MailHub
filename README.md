@@ -11,14 +11,22 @@
 
 ## 安装和运行
 
+安装包直接从下载页拿：**<https://mailhub-backup.meta-qa.cn/downloads/>**（也可以到 GitHub Releases 下载，两边是同一份）。
+
+安装包是 NSIS，按当前用户安装，不需要管理员权限。关掉窗口会收到托盘，托盘菜单里退出。
+
+**自动更新**：设置 → 通用 → 更新 → 检查更新。更新源主用自家下载页、GitHub Releases 兜底，更新包带 minisign 签名验证；检查到新版本后手动决定是否安装，装完重启生效。
+
+从源码构建：
+
 ```bash
 pnpm install
 pnpm tauri build      # 安装包：target/release/bundle/nsis/MailHub_<版本>_x64-setup.exe
 ```
 
-安装包是 NSIS，按当前用户安装，不需要管理员权限。关掉窗口会收到托盘，托盘菜单里退出。
-
 开发模式：`pnpm tauri dev`（第一次会把 MCP 服务编一遍 release，要几分钟）。
+
+发版流程：`python scripts/release.py [--bump patch] [--push]` 写版本号和更新日志、打 tag，然后 `node scripts/publish-update.mjs` 构建、签名、上传更新源并发布 GitHub Release。
 
 ## 添加邮箱
 
