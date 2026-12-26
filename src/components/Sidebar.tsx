@@ -228,13 +228,13 @@ export function Sidebar() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => goMail({ scope: account.id, role: "inbox", title: account.label || account.email })}
+                    onClick={() => goMail({ scope: account.id, role: "inbox", title: account.email })}
                     className="min-w-0 flex-1 pt-0.5 text-left"
                     title={`${account.label || account.email} 的收件箱`}
                   >
                     {/* 名字长了折两行显示全，不再截断 */}
                     <span className="line-clamp-2 break-all text-xs font-semibold leading-snug text-fg-3">
-                      {account.label || account.email}
+                      {account.email}
                     </span>
                   </button>
                   {account.is_default && (
@@ -265,7 +265,7 @@ export function Sidebar() {
         )}
       </nav>
 
-      <div className="flex items-center gap-0.5 border-t border-line p-1.5">
+      <div className="flex items-center gap-1.5 border-t border-line px-2 py-1.5">
         {navItem(page === "mail", "邮件", <Inbox className="h-4 w-4" />, () => setPage("mail"))}
         {navItem(page === "contacts", "通讯录", <Users className="h-4 w-4" />, () => setPage("contacts"))}
         {navItem(page === "stats", "统计", <ChartColumn className="h-4 w-4" />, () => setPage("stats"))}

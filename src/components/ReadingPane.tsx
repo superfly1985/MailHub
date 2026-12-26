@@ -41,7 +41,8 @@ export function ReadingPane({ back = false }: { back?: boolean }) {
   const activeId = useUi((s) => s.selectedId);
   const { data: d, isPending, isError, error } = useMessage(id);
   return (
-    <section className="flex min-w-0 flex-1 flex-col bg-surface">
+    // min-h-0 不能省：缺了它 section 会被正文撑开，滚动容器失去溢出，滚轮滚不动
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-surface">
       {back && id !== null && (
         <div className="flex h-10 shrink-0 items-center border-b border-line px-2">
           <Button size="sm" variant="ghost" onClick={() => select(null)}>
@@ -137,7 +138,8 @@ export function FullMessage({ d, active }: { d: MessageDetail; active: boolean }
 
       <Toolbar d={d} onReply={reply} onReplyAll={replyAll} onForward={() => void forward()} />
 
-      <div className="min-h-0 flex-1 overflow-y-auto bg-surface-2/50 px-6 py-4">
+      {/* overflow-x-hidden：个别邮件里有超宽的定宽元素，别让它把整个页面顶出横向滚动 */}
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-surface-2/50 px-6 py-4">
         <div className="mx-auto flex max-w-3xl flex-col overflow-hidden rounded-lg border border-line bg-white text-[#1b1d21] shadow-sm">
           <RemoteImages d={d} />
           <MailFrame html={bodyHtml(d)} remote={remoteAllowed(d.id)} />
@@ -163,8 +165,9 @@ function Recipients({ d }: { d: MessageDetail }) {
   const names = (list: Addr[]) => list.map((a) => (a.name ? `${a.name}<${a.email}>` : a.email)).join("，") || "（无）";
   const brief = d.to.slice(0, 3).map((a) => a.name || a.email).join("、") + (d.to.length > 3 ? ` 等 ${d.to.length} 人` : "");
   return (
-    <div className="mt-0.5 text-[0.929rem] text-fg-2">
-      <button type="button" onClick={() => setOpen(!open)} className="hover:text-fg" title="展开详情">
+    <div className="mt-0.5 min-w-0 text-[0.929rem] text-fg-2">
+      {/* truncate：收件人邮箱是没有空格的长串，放任它撑宽会把页面顶出横向滚动 */}
+      <button type="button" onClick={() => setOpen(!open)} className="block max-w-full truncate text-left hover:text-fg" title="展开详情">
         收件人 {open ? "" : brief}
         <ChevronDown className={cn("ml-0.5 inline h-3.5 w-3.5 transition-transform", open && "rotate-180")} />
       </button>

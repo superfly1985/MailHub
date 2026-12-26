@@ -436,7 +436,7 @@ function BackupModal({ mode, onClose }: { mode: { kind: "export" | "import"; pat
         </>
       }
     >
-      <div className="space-y-4">
+      <div className="space-y-4 p-5">
         <div className="break-all text-[0.929rem] text-fg-2">
           {mode.kind === "export" ? "保存到：" : "来源文件："}
           <span className="select-text font-medium">{mode.path}</span>
@@ -921,7 +921,7 @@ function CloudRegisterModal({ inviteRequired, onClose, onDone }: { inviteRequire
   if (result) {
     return (
       <Modal open onClose={onDone} title="注册成功" width="max-w-md">
-        <div className="space-y-4">
+        <div className="space-y-4 p-5">
           <div className="text-[0.929rem] leading-relaxed text-fg-2">
             云端账号 <b>{result.username}</b> 已创建，第一份备份
             {result.upload?.version ? (
@@ -957,7 +957,7 @@ function CloudRegisterModal({ inviteRequired, onClose, onDone }: { inviteRequire
         </>
       }
     >
-      <div className="space-y-4">
+      <div className="space-y-4 p-5">
         <div className="text-[0.929rem] leading-relaxed text-fg-2">
           用户名在服务器上唯一；密码用来加密内容，只存在本机，服务器也看不到。两样都请记牢。
         </div>
@@ -1031,7 +1031,7 @@ function CloudLoginModal({ defaultUsername, onClose, onDone }: { defaultUsername
         </>
       }
     >
-      <div className="space-y-4">
+      <div className="space-y-4 p-5">
         <div className="text-[0.929rem] leading-relaxed text-fg-2">登录原来注册时用的用户名和密码，本机就会接入同一份云端备份。</div>
         <Field label="用户名">
           <Input value={username} onChange={(e) => setUsername(e.target.value)} autoFocus />
@@ -1083,7 +1083,7 @@ function CloudRestoreModal({ onClose, onDone }: { onClose: () => void; onDone: (
         </>
       }
     >
-      <div className="space-y-4">
+      <div className="space-y-4 p-5">
         <div className="rounded-lg border border-warning/50 bg-warning/5 p-3 text-[0.929rem] leading-relaxed text-fg-2">
           服务器上的最新备份会恢复到本机：按邮箱对上现有账号并更新配置和授权码，通讯录按邮箱去重，偏好设置用云端覆盖。本机多余的账号和联系人不受影响。
         </div>
@@ -1137,7 +1137,7 @@ function CloudPasswordModal({ onClose, onDone }: { onClose: () => void; onDone: 
         </>
       }
     >
-      <div className="space-y-4">
+      <div className="space-y-4 p-5">
         <div className="text-[0.929rem] leading-relaxed text-fg-2">
           当前数据会用新密码重新加密上传；服务器上旧密码加密的历史版本会被清掉（它们用新密码解不开）。其它登录过这个账号的电脑会退出，要用新密码重新登录。
         </div>
@@ -1192,7 +1192,7 @@ function CloudUnlinkModal({ onClose, onDone }: { onClose: () => void; onDone: ()
         </>
       }
     >
-      <div className="space-y-4">
+      <div className="space-y-4 p-5">
         <div className="flex items-start gap-2 rounded border border-danger/40 bg-danger/5 px-3 py-2 text-[0.929rem] text-danger">
           <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
           <span>服务器上的密文会全部删除，无法撤销。只是想在这台电脑上停止同步的话，用「退出登录」就够了。</span>

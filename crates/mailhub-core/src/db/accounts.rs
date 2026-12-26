@@ -192,13 +192,15 @@ impl Store {
         Ok(())
     }
 
-    /// 每个账号的未读数（不含已删除和垃圾邮件）。
+    /// 每个账号的未读数。只数收件箱，和「全部收件箱」视图及其「未读」筛选
+    /// 同一口径——徽标要是把病毒文件夹之类的未读也算进来，切到未读却看不到，
+    /// 看起来就像徽标在骗人。
     pub fn unread_by_account(&self) -> Result<Vec<(String, i64)>> {
         let conn = self.lock();
         let mut stmt = conn.prepare(
             "SELECT m.account_id, COUNT(*) FROM messages m \
              JOIN folders f ON f.id = m.folder_id \
-             WHERE m.unread = 1 AND f.role NOT IN ('trash', 'junk', 'drafts') \
+             WHERE m.unread = 1 AND f.role = 'inbox' \
              GROUP BY m.account_id",
         )?;
         let rows = stmt
