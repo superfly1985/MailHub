@@ -93,9 +93,11 @@ if (!skip("build")) {
     const m = line.match(/^([A-Z_]+)=(.*)$/);
     if (m) process.env[m[1]] = m[2];
   }
-  // build 命令认 TAURI_SIGNING_PRIVATE_KEY，且要密钥本体（传路径会被当 base64 内容解码而报错）
-  process.env.TAURI_SIGNING_PRIVATE_KEY = fs.readFileSync(process.env.TAURI_SIGNING_PRIVATE_KEY_PATH, "utf8");
-  if (!process.env.TAURI_SIGNING_PRIVATE_KEY || !process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD) die("签名密钥没配齐，检查 tauri-signing.env");
+  // build 命令认 TAURI_SIGNING_PRIVATE_KEY，且要密钥本体（传路径会被当 base64 内容解码而报错）；
+  // env 文件里存的是密钥路径，这里读成内容
+  const keyPath = process.env.TAURI_SIGNING_PRIVATE_KEY_PATH ?? process.env.TAURI_SIGNING_PRIVATE_KEY;
+  if (!keyPath || !process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD) die("签名密钥没配齐，检查 tauri-signing.env");
+  process.env.TAURI_SIGNING_PRIVATE_KEY = fs.readFileSync(keyPath, "utf8");
   sh("pnpm tauri build");
 }
 
