@@ -800,13 +800,23 @@ function CloudAccountSection() {
           )}
         </div>
         <div className="text-xs text-fg-3">账号、通讯录、偏好有变化时自动上传；换电脑登录同一账号，改动会先合并再上传，不会互相覆盖</div>
-        {fail && (
-          <div className="flex items-start gap-2 rounded border border-danger/40 bg-danger/5 px-3 py-2 text-[0.929rem] text-danger">
-            <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>
-              上传失败 {status.fail_count} 次：{status.last_error}
-            </span>
+        {status.needs_relogin ? (
+          <div className="flex items-center gap-2 rounded border border-warning/40 bg-warning/5 px-3 py-2 text-[0.929rem]">
+            <TriangleAlert className="h-4 w-4 shrink-0 text-warning" />
+            <span className="flex-1">登录已过期，本机暂停同步。重新登录后接着用，数据不会丢。</span>
+            <Button size="sm" variant="primary" onClick={() => setDialog("login")}>
+              重新登录
+            </Button>
           </div>
+        ) : (
+          fail && (
+            <div className="flex items-start gap-2 rounded border border-danger/40 bg-danger/5 px-3 py-2 text-[0.929rem] text-danger">
+              <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                上传失败 {status.fail_count} 次：{status.last_error}
+              </span>
+            </div>
+          )
         )}
         <div className="flex flex-wrap gap-1.5 pt-1">
           <Button size="sm" disabled={busy} onClick={() => void uploadNow()}>
@@ -838,6 +848,16 @@ function CloudAccountSection() {
             void refresh();
             void qc.invalidateQueries({ queryKey: ["accounts"] });
             void qc.invalidateQueries({ queryKey: ["settings"] });
+          }}
+        />
+      )}
+      {dialog === "login" && (
+        <CloudLoginModal
+          defaultUsername={status.username}
+          onClose={() => setDialog(null)}
+          onDone={() => {
+            setDialog(null);
+            void refresh();
           }}
         />
       )}
