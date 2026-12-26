@@ -5,8 +5,10 @@
 //! 管理有两条路：`/admin` 网页后台（管理员账号 + 会话），SSH 子命令
 //! （`mailhub-backupd admin-stats` 等，管理员密码也在这里设：`admin-passwd`）。
 //!
-//! 两个密钥各管各的：恢复密钥 = 账号凭证（服务器用它认人）；备份密码 = 加密密钥
-//! （只存在客户端，服务器永远见不到）。
+//! 账号体系：用户在客户端用「用户名 + 密码」注册登录，多台设备登录同一账号即多端同步。
+//! 密码从不出设备：客户端把密码做 PBKDF2 得到 auth_key 传上来，服务器只存
+//! auth_key 的哈希（verifier）；加密用 password 直接做（blob 自带盐），服务器见不到。
+//! 登录换出 30 天有效期的会话令牌，之后每个请求带 Bearer 令牌。
 
 
 use std::collections::HashMap;
@@ -116,7 +118,7 @@ impl ApiError {
         Self { status, kind, message: message.into() }
     }
     fn auth() -> Self {
-        Self::new(StatusCode::UNAUTHORIZED, "auth", "凭证不对，请检查备份 ID 和恢复密钥")
+        Self::new(StatusCode::UNAUTHORIZED, "auth", "用户名或密码不对，或者登录已过期")
     }
     fn gone(what: &str) -> Self {
         Self::new(StatusCode::NOT_FOUND, "not_found", what.to_string())
@@ -149,25 +151,47 @@ fn get_invite_required(conn: &Connection) -> bool {
 
 fn open_db(path: &PathBuf) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
+    // 旧版「备份 ID + 恢复密钥」体系的表直接清掉：账号体系换成了用户名+密码，
+    // 旧槽位和数据全部作废（用户已确认）。users 里的 id 顶替原来的备份 ID。
+    let legacy: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'accounts'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    if legacy > 0 {
+        conn.execute_batch("DROP TABLE IF EXISTS versions; DROP TABLE IF EXISTS accounts;")?;
+        tracing::info!(target: "mailhub_backupd", "dropped legacy recovery-key accounts and all blobs");
+    }
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
-         CREATE TABLE IF NOT EXISTS accounts(
+         CREATE TABLE IF NOT EXISTS users(
            id             TEXT PRIMARY KEY,
-           key_hash       TEXT NOT NULL,
+           username       TEXT NOT NULL UNIQUE,
+           salt           TEXT NOT NULL,
+           kdf_iters      INTEGER NOT NULL,
+           verifier       TEXT NOT NULL,
            status         TEXT NOT NULL DEFAULT 'active',
            created_at     INTEGER NOT NULL,
            last_upload_at INTEGER,
            uploads        INTEGER NOT NULL DEFAULT 0,
            remark         TEXT NOT NULL DEFAULT ''
          );
+         CREATE TABLE IF NOT EXISTS sessions(
+           token_hash TEXT PRIMARY KEY,
+           user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+           created_at INTEGER NOT NULL,
+           expires_at INTEGER NOT NULL
+         );
          CREATE TABLE IF NOT EXISTS versions(
-           account_id  TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+           user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
            version     INTEGER NOT NULL,
            size        INTEGER NOT NULL,
            uploaded_at INTEGER NOT NULL,
            blob        BLOB NOT NULL,
-           PRIMARY KEY(account_id, version)
+           PRIMARY KEY(user_id, version)
          );
          CREATE TABLE IF NOT EXISTS invites(
            code       TEXT PRIMARY KEY,
@@ -191,48 +215,89 @@ fn open_db(path: &PathBuf) -> rusqlite::Result<Connection> {
            value TEXT NOT NULL
          );",
     )?;
-    // 老库没有 remark 列（新库建表时已带）；列已存在时报错，忽略即可
-    conn.execute("ALTER TABLE accounts ADD COLUMN remark TEXT NOT NULL DEFAULT ''", []).ok();
     Ok(conn)
 }
 
 // ---------- 鉴权 ----------
 
-/// `Authorization: Bearer <备份ID>:<恢复密钥>`，无会话状态，每个请求自带凭证
+/// 用户会话有效期。邮箱客户端是日常工具，30 天免登录；
+/// 改密码会吊销其它设备的会话
+const USER_SESSION_TTL: i64 = 30 * 24 * 3600;
+
+/// `Authorization: Bearer <会话令牌>`。令牌是注册/登录时发的，服务器只存哈希
 fn authorize(svc: &Svc, headers: &axum::http::HeaderMap) -> ApiResult<String> {
-    let given = headers
+    let token = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .unwrap_or("");
-    let Some((id, key)) = given.split_once(':') else {
-        return Err(ApiError::auth());
-    };
-    if id.is_empty() || key.is_empty() {
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if token.is_empty() || token.contains(':') {
+        // 带冒号的是旧版「备份ID:恢复密钥」格式，直接按无效处理
         return Err(ApiError::auth());
     }
     let conn = svc.db.lock().unwrap();
+    let ts = now();
+    conn.execute("DELETE FROM sessions WHERE expires_at <= ?1", [ts]).ok();
     let row: Option<(String, String)> = conn
         .query_row(
-            "SELECT key_hash, status FROM accounts WHERE id = ?1",
-            [id],
+            "SELECT u.id, u.status FROM sessions s JOIN users u ON u.id = s.user_id
+             WHERE s.token_hash = ?1 AND s.expires_at > ?2",
+            rusqlite::params![sha256_hex(&token), ts],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .ok();
-    let Some((key_hash, status)) = row else {
+    let Some((user_id, status)) = row else {
         return Err(ApiError::auth());
     };
     if status != "active" {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
             "disabled",
-            "这个备份账号已被停用，请联系管理员",
+            "这个账号已被停用，请联系管理员",
         ));
     }
-    if !hash_eq(&key_hash, &sha256_hex(key)) {
-        return Err(ApiError::auth());
+    Ok(user_id)
+}
+
+/// 发一个会话令牌：返回令牌本体，库里只落哈希
+fn issue_session(conn: &Connection, user_id: &str) -> String {
+    let token = random_key();
+    let ts = now();
+    conn.execute("DELETE FROM sessions WHERE expires_at <= ?1", [ts]).ok();
+    conn.execute(
+        "INSERT INTO sessions(token_hash, user_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)",
+        rusqlite::params![sha256_hex(&token), user_id, ts, ts + USER_SESSION_TTL],
+    )
+    .ok();
+    token
+}
+
+/// 用户名规则：2–32 字符，字母数字加 . _ - @（允许用邮箱当用户名），不收空白
+fn check_username(username: &str) -> ApiResult<String> {
+    let name = username.trim();
+    let ok_len = (2..=32).contains(&name.chars().count());
+    let ok_chars = !name.is_empty()
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '@'));
+    if !ok_len || !ok_chars {
+        return Err(ApiError::config("用户名要 2–32 位，只能用字母、数字和 . _ - @"));
     }
-    Ok(id.to_string())
+    Ok(name.to_string())
+}
+
+fn check_kdf_params(salt: &str, iters: i64, auth_key: &str) -> ApiResult<()> {
+    let salt_ok = salt.len() == 32 && salt.chars().all(|c| c.is_ascii_hexdigit());
+    if !salt_ok {
+        return Err(ApiError::config("盐值不合法"));
+    }
+    if !(50_000..=2_000_000).contains(&iters) {
+        return Err(ApiError::config("KDF 迭代次数不在允许范围内"));
+    }
+    if auth_key.len() != 64 || !auth_key.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(ApiError::config("auth_key 格式不合法"));
+    }
+    Ok(())
 }
 
 // ---------- 接口 ----------
@@ -240,7 +305,7 @@ fn authorize(svc: &Svc, headers: &axum::http::HeaderMap) -> ApiResult<String> {
 async fn health(State(s): S) -> Json<Value> {
     let conn = s.db.lock().unwrap();
     let accounts: i64 = conn
-        .query_row("SELECT COUNT(*) FROM accounts", [], |r| r.get(0))
+        .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
         .unwrap_or(0);
     let bytes: i64 = conn
         .query_row("SELECT COALESCE(SUM(size), 0) FROM versions", [], |r| r.get(0))
@@ -255,81 +320,231 @@ async fn health(State(s): S) -> Json<Value> {
     }))
 }
 
-/// 注册：生成备份 ID + 恢复密钥。密钥只在这次响应里出现，之后服务器只剩哈希。
+/// 注册：客户端本地生成盐和 auth_key（PBKDF2(密码, 盐)），服务器只存 auth_key 的哈希。
 /// 帐号满了或需要邀请码时拒绝。
 async fn register(State(s): S, body: Bytes) -> ApiResult<Json<Value>> {
-    let invite: Option<String> = if body.is_empty() {
-        None
+    let payload: Value = if body.is_empty() {
+        Value::Null
     } else {
-        serde_json::from_slice::<Value>(&body)
-            .ok()
-            .and_then(|v| v.get("invite").and_then(Value::as_str).map(str::to_string))
+        parse_json(&body)?
     };
-    {
-        let conn = s.db.lock().unwrap();
-        let accounts: i64 = conn
-            .query_row("SELECT COUNT(*) FROM accounts", [], |r| r.get(0))
+    let invite = payload["invite"].as_str().map(str::to_string);
+    let username = check_username(payload["username"].as_str().unwrap_or(""))?;
+    let salt = payload["salt"].as_str().unwrap_or("").to_string();
+    let kdf_iters = payload["kdf_iters"].as_i64().unwrap_or(0);
+    let auth_key = payload["auth_key"].as_str().unwrap_or("").to_string();
+    check_kdf_params(&salt, kdf_iters, &auth_key)?;
+
+    let conn = s.db.lock().unwrap();
+    let users: i64 = conn
+        .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
+        .unwrap_or(0);
+    if users >= MAX_ACCOUNTS {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "quota",
+            "备份服务账号已满，暂时不能注册",
+        ));
+    }
+    if get_invite_required(&conn) {
+        let code = invite
+            .as_deref()
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+            .ok_or_else(|| ApiError::config("这个备份服务开启了邀请码，请填写管理员发给你的邀请码"))?;
+        let changed = conn
+            .execute(
+                "UPDATE invites SET used_at = ?2, used_by = 'client' WHERE code = ?1 AND used_at IS NULL",
+                rusqlite::params![code, now()],
+            )
             .unwrap_or(0);
-        if accounts >= MAX_ACCOUNTS {
-            return Err(ApiError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "quota",
-                "备份服务账号已满，暂时不能注册",
-            ));
-        }
-        if get_invite_required(&conn) {
-            let code = invite
-                .as_deref()
-                .map(str::trim)
-                .filter(|c| !c.is_empty())
-                .ok_or_else(|| ApiError::config("这个备份服务开启了邀请码，请填写管理员发给你的邀请码"))?;
-            let changed = conn
-                .execute(
-                    "UPDATE invites SET used_at = ?2, used_by = 'client' WHERE code = ?1 AND used_at IS NULL",
-                    rusqlite::params![code, now()],
-                )
-                .unwrap_or(0);
-            if changed == 0 {
-                return Err(ApiError::config("邀请码不存在或已被使用"));
-            }
+        if changed == 0 {
+            return Err(ApiError::config("邀请码不存在或已被使用"));
         }
     }
     let id = random_chars(12);
-    let key = random_key();
-    {
-        let conn = s.db.lock().unwrap();
-        conn.execute(
-            "INSERT INTO accounts(id, key_hash, created_at) VALUES (?1, ?2, ?3)",
-            rusqlite::params![id, sha256_hex(&key), now()],
-        )
-        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "db", format!("写入失败: {e}")))?;
+    conn.execute(
+        "INSERT INTO users(id, username, salt, kdf_iters, verifier, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        rusqlite::params![id, username, salt, kdf_iters, sha256_hex(&auth_key), now()],
+    )
+    .map_err(|e| {
+        if e.to_string().contains("UNIQUE") {
+            ApiError::config("这个用户名已经被注册了")
+        } else {
+            ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "db", format!("写入失败: {e}"))
+        }
+    })?;
+    let token = issue_session(&conn, &id);
+    tracing::info!(target: "mailhub_backupd", "new user registered");
+    Ok(Json(json!({
+        "token": token,
+        "user_id": id,
+        "username": username,
+        "expires_in": USER_SESSION_TTL,
+        "max_versions": s.max_versions,
+    })))
+}
+
+/// 登录第一步：按用户名取盐和迭代次数（客户端本地派生 auth_key 用）。
+/// 不存在的用户名返回同样的 404，不区分「没注册」和「密码错」，防枚举。
+async fn login_params(State(s): S, RawQuery(query): RawQuery) -> ApiResult<Json<Value>> {
+    let name = query
+        .as_deref()
+        .unwrap_or("")
+        .split('&')
+        .find_map(|p| p.strip_prefix("username="))
+        .map(|v| v.to_string())
+        .unwrap_or_default();
+    if name.is_empty() {
+        return Err(ApiError::gone("参数缺失"));
     }
-    tracing::info!(target: "mailhub_backupd", "new account registered");
-    Ok(Json(json!({ "account_id": id, "recovery_key": key, "max_versions": s.max_versions })))
+    let conn = s.db.lock().unwrap();
+    let row: Option<(String, i64)> = conn
+        .query_row(
+            "SELECT salt, kdf_iters FROM users WHERE username = ?1",
+            [name],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .ok();
+    let Some((salt, iters)) = row else {
+        return Err(ApiError::gone("参数缺失"));
+    };
+    Ok(Json(json!({ "salt": salt, "kdf_iters": iters })))
+}
+
+/// 登录：auth_key 对上 verifier 就发会话令牌。连续失败按用户名锁定
+async fn login(State(s): S, body: Bytes) -> ApiResult<Json<Value>> {
+    let payload = parse_json(&body)?;
+    let username = check_username(payload["username"].as_str().unwrap_or(""))?;
+    let auth_key = payload["auth_key"].as_str().unwrap_or("").to_string();
+    if auth_key.len() != 64 {
+        return Err(ApiError::auth());
+    }
+
+    // 连续失败锁 10 分钟；锁持有期间不做任何数据库校验
+    {
+        let mut fails = s.login_fails.lock().unwrap();
+        let entry = fails.entry(username.clone()).or_default();
+        if let Some(until) = entry.locked_until {
+            if until > Instant::now() {
+                return Err(ApiError::new(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "throttle",
+                    "尝试次数过多，请 10 分钟后再试",
+                ));
+            }
+        }
+        let conn = s.db.lock().unwrap();
+        let row: Option<(String, String, String)> = conn
+            .query_row(
+                "SELECT id, verifier, status FROM users WHERE username = ?1",
+                [&username],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .ok();
+        let ok = matches!(&row, Some((_, v, _)) if hash_eq(v, &sha256_hex(&auth_key)));
+        if !ok {
+            entry.fails += 1;
+            if entry.fails >= 10 {
+                entry.locked_until = Some(Instant::now() + Duration::from_secs(600));
+                entry.fails = 0;
+            }
+            return Err(ApiError::auth());
+        }
+        fails.remove(&username);
+        let (user_id, _, status) = row.unwrap();
+        if status != "active" {
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "disabled",
+                "这个账号已被停用，请联系管理员",
+            ));
+        }
+        let token = issue_session(&conn, &user_id);
+        tracing::info!(target: "mailhub_backupd", user = %username, "login");
+        Ok(Json(json!({
+            "token": token,
+            "user_id": user_id,
+            "username": username,
+            "expires_in": USER_SESSION_TTL,
+            "max_versions": s.max_versions,
+        })))
+    }
+}
+
+/// 登出：吊销当前会话
+async fn logout(State(s): S, headers: axum::http::HeaderMap) -> ApiResult<Json<Value>> {
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if !token.is_empty() {
+        let conn = s.db.lock().unwrap();
+        conn.execute("DELETE FROM sessions WHERE token_hash = ?1", [sha256_hex(&token)]).ok();
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// 改密码的第二步：新 blob 已经传上来了，这里换掉凭证（新盐 + 新 verifier）。
+/// 其它设备的会话全部吊销——它们存的是旧密码，必须重新登录。
+async fn passwd(State(s): S, headers: axum::http::HeaderMap, body: Bytes) -> ApiResult<Json<Value>> {
+    let user_id = authorize(&s, &headers)?;
+    let payload = parse_json(&body)?;
+    let salt = payload["salt"].as_str().unwrap_or("").to_string();
+    let kdf_iters = payload["kdf_iters"].as_i64().unwrap_or(0);
+    let auth_key = payload["auth_key"].as_str().unwrap_or("").to_string();
+    check_kdf_params(&salt, kdf_iters, &auth_key)?;
+    let conn = s.db.lock().unwrap();
+    conn.execute(
+        "UPDATE users SET salt = ?2, kdf_iters = ?3, verifier = ?4 WHERE id = ?1",
+        rusqlite::params![user_id, salt, kdf_iters, sha256_hex(&auth_key)],
+    )
+    .map_err(db_err)?;
+    conn.execute(
+        "DELETE FROM sessions WHERE user_id = ?1 AND token_hash != ?2",
+        rusqlite::params![user_id, sha256_hex(current_token(&headers))],
+    )
+    .ok();
+    tracing::info!(target: "mailhub_backupd", user = %user_id, "password changed");
+    Ok(Json(json!({ "ok": true })))
+}
+
+fn current_token(headers: &axum::http::HeaderMap) -> &str {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or("")
+        .trim()
 }
 
 async fn me(State(s): S, headers: axum::http::HeaderMap) -> ApiResult<Json<Value>> {
     let id = authorize(&s, &headers)?;
     let conn = s.db.lock().unwrap();
-    let row: (i64, Option<i64>, i64) = conn
+    let row: (String, i64, Option<i64>, i64) = conn
         .query_row(
-            "SELECT created_at, last_upload_at, uploads FROM accounts WHERE id = ?1",
+            "SELECT username, created_at, last_upload_at, uploads FROM users WHERE id = ?1",
             [&id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .map_err(|_| ApiError::auth())?;
     let (versions, bytes, latest): (i64, i64, i64) = conn
         .query_row(
-            "SELECT COUNT(*), COALESCE(SUM(size), 0), COALESCE(MAX(version), 0) FROM versions WHERE account_id = ?1",
+            "SELECT COUNT(*), COALESCE(SUM(size), 0), COALESCE(MAX(version), 0) FROM versions WHERE user_id = ?1",
             [&id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .unwrap_or((0, 0, 0));
     Ok(Json(json!({
         "account_id": id,
-        "created_at": row.0,
-        "last_upload_at": row.1,
-        "uploads": row.2,
+        "username": row.0,
+        "created_at": row.1,
+        "last_upload_at": row.2,
+        "uploads": row.3,
         "versions": versions,
         "latest_version": latest,
         "used_bytes": bytes,
@@ -365,7 +580,7 @@ async fn upload(
     let conn = s.db.lock().unwrap();
     let latest: i64 = conn
         .query_row(
-            "SELECT COALESCE(MAX(version), 0) FROM versions WHERE account_id = ?1",
+            "SELECT COALESCE(MAX(version), 0) FROM versions WHERE user_id = ?1",
             [&id],
             |r| r.get(0),
         )
@@ -382,30 +597,30 @@ async fn upload(
     }
     let next = latest + 1;
     conn.execute(
-        "INSERT INTO versions(account_id, version, size, uploaded_at, blob) VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO versions(user_id, version, size, uploaded_at, blob) VALUES (?1, ?2, ?3, ?4, ?5)",
         rusqlite::params![id, next, size, ts, &blob[..]],
     )
     .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "db", format!("写入失败: {e}")))?;
     if prune {
         conn.execute(
-            "DELETE FROM versions WHERE account_id = ?1 AND version < ?2",
+            "DELETE FROM versions WHERE user_id = ?1 AND version < ?2",
             rusqlite::params![id, next],
         )
         .ok();
     } else {
         // 只留最近 N 份，老的顺手删掉
         conn.execute(
-            "DELETE FROM versions WHERE account_id = ?1 AND version <= ?2 - ?3",
+            "DELETE FROM versions WHERE user_id = ?1 AND version <= ?2 - ?3",
             rusqlite::params![id, next, s.max_versions],
         )
         .ok();
     }
     conn.execute(
-        "UPDATE accounts SET last_upload_at = ?2, uploads = uploads + 1 WHERE id = ?1",
+        "UPDATE users SET last_upload_at = ?2, uploads = uploads + 1 WHERE id = ?1",
         rusqlite::params![id, ts],
     )
     .ok();
-    tracing::info!(target: "mailhub_backupd", account = %id, size, version = next, "uploaded");
+    tracing::info!(target: "mailhub_backupd", user = %id, size, version = next, "uploaded");
     Ok(Json(json!({ "version": next, "size": size, "max_versions": s.max_versions })))
 }
 
@@ -413,7 +628,7 @@ async fn versions(State(s): S, headers: axum::http::HeaderMap) -> ApiResult<Json
     let id = authorize(&s, &headers)?;
     let conn = s.db.lock().unwrap();
     let mut stmt = conn
-        .prepare("SELECT version, size, uploaded_at FROM versions WHERE account_id = ?1 ORDER BY version DESC")
+        .prepare("SELECT version, size, uploaded_at FROM versions WHERE user_id = ?1 ORDER BY version DESC")
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "db", format!("{e}")))?;
     let rows: Vec<Value> = stmt
         .query_map([&id], |r| {
@@ -430,7 +645,7 @@ async fn download_latest(State(s): S, headers: axum::http::HeaderMap) -> ApiResu
     let conn = s.db.lock().unwrap();
     let (ver, blob): (i64, Vec<u8>) = conn
         .query_row(
-            "SELECT version, blob FROM versions WHERE account_id = ?1 ORDER BY version DESC LIMIT 1",
+            "SELECT version, blob FROM versions WHERE user_id = ?1 ORDER BY version DESC LIMIT 1",
             [&id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -447,7 +662,7 @@ async fn download_version(
     let conn = s.db.lock().unwrap();
     let (ver, blob): (i64, Vec<u8>) = conn
         .query_row(
-            "SELECT version, blob FROM versions WHERE account_id = ?1 AND version = ?2",
+            "SELECT version, blob FROM versions WHERE user_id = ?1 AND version = ?2",
             rusqlite::params![id, version],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -463,12 +678,12 @@ fn blob_response(version: i64, blob: Vec<u8>) -> Response {
     resp
 }
 
-/// 解绑：删光这个账号的全部数据，立即生效
+/// 注销：删光这个账号的全部数据（版本由外键级联清理），当前会话一并失效
 async fn unlink(State(s): S, headers: axum::http::HeaderMap) -> ApiResult<Json<Value>> {
     let id = authorize(&s, &headers)?;
     let conn = s.db.lock().unwrap();
-    conn.execute("DELETE FROM versions WHERE account_id = ?1", [&id]).ok();
-    conn.execute("DELETE FROM accounts WHERE id = ?1", [&id]).ok();
+    conn.execute("DELETE FROM versions WHERE user_id = ?1", [&id]).ok();
+    conn.execute("DELETE FROM users WHERE id = ?1", [&id]).ok();
     tracing::info!(target: "mailhub_backupd", "account deleted by client");
     Ok(Json(json!({ "ok": true })))
 }
@@ -630,7 +845,7 @@ async fn admin_logout(State(s): S, headers: axum::http::HeaderMap) -> Response {
 async fn admin_stats(State(s): S, headers: axum::http::HeaderMap) -> ApiResult<Json<Value>> {
     let (_, username) = require_admin(&s, &headers)?;
     let conn = s.db.lock().unwrap();
-    let accounts: i64 = conn.query_row("SELECT COUNT(*) FROM accounts", [], |r| r.get(0)).unwrap_or(0);
+    let accounts: i64 = conn.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0)).unwrap_or(0);
     let versions: i64 = conn.query_row("SELECT COUNT(*) FROM versions", [], |r| r.get(0)).unwrap_or(0);
     let bytes: i64 = conn
         .query_row("SELECT COALESCE(SUM(size), 0) FROM versions", [], |r| r.get(0))
@@ -656,9 +871,9 @@ async fn admin_accounts(State(s): S, headers: axum::http::HeaderMap) -> ApiResul
     let conn = s.db.lock().unwrap();
     let mut stmt = conn
         .prepare(
-            "SELECT a.id, a.status, a.created_at, a.last_upload_at, a.uploads, a.remark,
+            "SELECT a.id, a.username, a.status, a.created_at, a.last_upload_at, a.uploads, a.remark,
                     COUNT(v.version), COALESCE(SUM(v.size), 0)
-             FROM accounts a LEFT JOIN versions v ON v.account_id = a.id
+             FROM users a LEFT JOIN versions v ON v.user_id = a.id
              GROUP BY a.id ORDER BY a.created_at DESC",
         )
         .map_err(db_err)?;
@@ -666,13 +881,14 @@ async fn admin_accounts(State(s): S, headers: axum::http::HeaderMap) -> ApiResul
         .query_map([], |r| {
             Ok(json!({
                 "id": r.get::<_, String>(0)?,
-                "status": r.get::<_, String>(1)?,
-                "created_at": r.get::<_, i64>(2)?,
-                "last_upload_at": r.get::<_, Option<i64>>(3)?,
-                "uploads": r.get::<_, i64>(4)?,
-                "remark": r.get::<_, String>(5)?,
-                "versions": r.get::<_, i64>(6)?,
-                "bytes": r.get::<_, i64>(7)?,
+                "username": r.get::<_, String>(1)?,
+                "status": r.get::<_, String>(2)?,
+                "created_at": r.get::<_, i64>(3)?,
+                "last_upload_at": r.get::<_, Option<i64>>(4)?,
+                "uploads": r.get::<_, i64>(5)?,
+                "remark": r.get::<_, String>(6)?,
+                "versions": r.get::<_, i64>(7)?,
+                "bytes": r.get::<_, i64>(8)?,
             }))
         })
         .map_err(db_err)?
@@ -695,12 +911,12 @@ async fn admin_account_status(
     }
     let conn = s.db.lock().unwrap();
     let n = conn
-        .execute("UPDATE accounts SET status = ?2 WHERE id = ?1", rusqlite::params![id, status])
+        .execute("UPDATE users SET status = ?2 WHERE id = ?1", rusqlite::params![id, status])
         .map_err(db_err)?;
     if n == 0 {
         return Err(ApiError::gone("没有这个账号"));
     }
-    tracing::info!(target: "mailhub_backupd", account = %id, status, "admin set status");
+    tracing::info!(target: "mailhub_backupd", user = %id, status, "admin set status");
     Ok(Json(json!({ "ok": true, "status": status })))
 }
 
@@ -711,12 +927,13 @@ async fn admin_account_delete(
 ) -> ApiResult<Json<Value>> {
     require_admin(&s, &headers)?;
     let conn = s.db.lock().unwrap();
-    conn.execute("DELETE FROM versions WHERE account_id = ?1", [&id]).map_err(db_err)?;
-    let n = conn.execute("DELETE FROM accounts WHERE id = ?1", [&id]).map_err(db_err)?;
+    conn.execute("DELETE FROM versions WHERE user_id = ?1", [&id]).map_err(db_err)?;
+    conn.execute("DELETE FROM sessions WHERE user_id = ?1", [&id]).ok();
+    let n = conn.execute("DELETE FROM users WHERE id = ?1", [&id]).map_err(db_err)?;
     if n == 0 {
         return Err(ApiError::gone("没有这个账号"));
     }
-    tracing::info!(target: "mailhub_backupd", account = %id, "admin deleted account");
+    tracing::info!(target: "mailhub_backupd", user = %id, "admin deleted account");
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -786,15 +1003,15 @@ async fn admin_account_detail(
 ) -> ApiResult<Json<Value>> {
     require_admin(&s, &headers)?;
     let conn = s.db.lock().unwrap();
-    let row: (String, i64, Option<i64>, i64, String) = conn
+    let row: (String, String, i64, Option<i64>, i64, String) = conn
         .query_row(
-            "SELECT status, created_at, last_upload_at, uploads, remark FROM accounts WHERE id = ?1",
+            "SELECT username, status, created_at, last_upload_at, uploads, remark FROM users WHERE id = ?1",
             [&id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
         )
         .map_err(|_| ApiError::gone("没有这个账号"))?;
     let mut stmt = conn
-        .prepare("SELECT version, size, uploaded_at FROM versions WHERE account_id = ?1 ORDER BY version DESC")
+        .prepare("SELECT version, size, uploaded_at FROM versions WHERE user_id = ?1 ORDER BY version DESC")
         .map_err(db_err)?;
     let versions: Vec<Value> = stmt
         .query_map([&id], |r| {
@@ -809,11 +1026,12 @@ async fn admin_account_detail(
         .collect();
     Ok(Json(json!({
         "id": id,
-        "status": row.0,
-        "created_at": row.1,
-        "last_upload_at": row.2,
-        "uploads": row.3,
-        "remark": row.4,
+        "username": row.0,
+        "status": row.1,
+        "created_at": row.2,
+        "last_upload_at": row.3,
+        "uploads": row.4,
+        "remark": row.5,
         "versions": versions,
     })))
 }
@@ -832,7 +1050,7 @@ async fn admin_account_remark(
     }
     let conn = s.db.lock().unwrap();
     let n = conn
-        .execute("UPDATE accounts SET remark = ?2 WHERE id = ?1", rusqlite::params![id, remark])
+        .execute("UPDATE users SET remark = ?2 WHERE id = ?1", rusqlite::params![id, remark])
         .map_err(db_err)?;
     if n == 0 {
         return Err(ApiError::gone("没有这个账号"));
@@ -840,28 +1058,29 @@ async fn admin_account_remark(
     Ok(Json(json!({ "ok": true, "remark": remark })))
 }
 
-/// POST /admin/api/accounts/{id}/reset：找回流程。换新恢复密钥 + 清空云端版本。
-/// 旧密文没有备份密码本来也解不开，清掉省空间；用户拿新密钥在客户端重新绑定、设新密码。
+/// POST /admin/api/accounts/{id}/reset：清空云端版本 + 吊销全部会话。
+/// 用于「让设备从头重传」或密码丢失善后（删号重注册是另一条路，走删除）。
+/// 旧密文没有用户密码本来也解不开，清掉省空间；设备下次上传会带全新内容。
 async fn admin_account_reset(
     State(s): S,
     headers: axum::http::HeaderMap,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> ApiResult<Json<Value>> {
     require_admin(&s, &headers)?;
-    let key = random_key();
     let conn = s.db.lock().unwrap();
     let n = conn
         .execute(
-            "UPDATE accounts SET key_hash = ?2, status = 'active', last_upload_at = NULL, uploads = 0 WHERE id = ?1",
-            rusqlite::params![id, sha256_hex(&key)],
+            "UPDATE users SET last_upload_at = NULL, uploads = 0 WHERE id = ?1",
+            [&id],
         )
         .map_err(db_err)?;
     if n == 0 {
         return Err(ApiError::gone("没有这个账号"));
     }
-    conn.execute("DELETE FROM versions WHERE account_id = ?1", [&id]).map_err(db_err)?;
-    tracing::info!(target: "mailhub_backupd", account = %id, "admin reset credentials");
-    Ok(Json(json!({ "ok": true, "recovery_key": key })))
+    conn.execute("DELETE FROM versions WHERE user_id = ?1", [&id]).map_err(db_err)?;
+    conn.execute("DELETE FROM sessions WHERE user_id = ?1", [&id]).ok();
+    tracing::info!(target: "mailhub_backupd", user = %id, "admin reset cloud data");
+    Ok(Json(json!({ "ok": true })))
 }
 
 /// GET /admin/api/accounts/{id}/versions/{version}：下载密文快照（version=latest 取最新）。
@@ -875,7 +1094,7 @@ async fn admin_version_download(
     let conn = s.db.lock().unwrap();
     let (ver, blob): (i64, Vec<u8>) = if version == "latest" {
         conn.query_row(
-            "SELECT version, blob FROM versions WHERE account_id = ?1 ORDER BY version DESC LIMIT 1",
+            "SELECT version, blob FROM versions WHERE user_id = ?1 ORDER BY version DESC LIMIT 1",
             [&id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -883,7 +1102,7 @@ async fn admin_version_download(
     } else {
         let v: i64 = version.parse().map_err(|_| ApiError::config("版本号不合法"))?;
         conn.query_row(
-            "SELECT version, blob FROM versions WHERE account_id = ?1 AND version = ?2",
+            "SELECT version, blob FROM versions WHERE user_id = ?1 AND version = ?2",
             rusqlite::params![id, v],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -1010,19 +1229,14 @@ td.id { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
 <button id="out">退出登录</button>
 </header>
 <main>
-<div class="keybox" id="resetBox" hidden>
-<b>重置完成 — 新恢复密钥（只显示这一次）</b>
-<div class="code" id="resetKey"></div>
-<p class="hint">让用户在 MailHub 客户端「在线备份 → 登录已有备份」里填这个恢复密钥，然后设置新的备份密码；设好后客户端会立刻上传第一份新快照。</p>
-</div>
 <section class="cards" id="stats"></section>
 <section>
-<h2>备份账号</h2>
+<h2>注册用户</h2>
 <table>
-<thead><tr><th>备份 ID</th><th>备注</th><th>状态</th><th>创建时间</th><th>上次上传</th><th>上传次数</th><th>云端版本</th><th>占用</th><th>操作</th></tr></thead>
+<thead><tr><th>用户名</th><th>备注</th><th>状态</th><th>创建时间</th><th>上次上传</th><th>上传次数</th><th>云端版本</th><th>占用</th><th>操作</th></tr></thead>
 <tbody id="acc"></tbody>
 </table>
-<p class="empty" id="accEmpty" hidden>还没有备份账号。</p>
+<p class="empty" id="accEmpty" hidden>还没有注册用户。</p>
 <div id="detail"></div>
 </section>
 <section>
@@ -1105,7 +1319,7 @@ async function loadAccounts() {
   tbody.replaceChildren(...d.accounts.map((a) => {
     const tr = document.createElement("tr");
     tr.append(
-      cell(a.id, "id"),
+      cell(a.username || a.id, "id"),
       cell(a.remark || ""),
       (() => { const td = document.createElement("td"); td.append(badge(a.status)); return td; })(),
       cell(fT(a.created_at)),
@@ -1116,7 +1330,7 @@ async function loadAccounts() {
     );
     const ops = document.createElement("td");
     ops.append(rowBtn("档案", "", () => showDetail(a.id)));
-    ops.append(rowBtn("重置", "warn", () => resetAccount(a.id)));
+    ops.append(rowBtn("清空云端", "warn", () => resetAccount(a.id)));
     ops.append(rowBtn(a.status === "active" ? "停用" : "启用", "", async () => {
       await api("/admin/api/accounts/" + a.id + "/status", {
         method: "POST",
@@ -1126,7 +1340,7 @@ async function loadAccounts() {
       loadAccounts(); loadStats();
     }));
     ops.append(rowBtn("删除", "danger", async () => {
-      if (!confirm("删除后账号 " + a.id + " 的全部密文立即清除且无法恢复，确定吗？")) return;
+      if (!confirm("删除用户 " + (a.username || a.id) + "：全部密文立即清除且无法恢复，用户名也会释放。确定吗？")) return;
       await api("/admin/api/accounts/" + a.id, { method: "DELETE" });
       $("detail").replaceChildren();
       loadAccounts(); loadStats();
@@ -1213,11 +1427,8 @@ async function showDetail(id) {
   sec.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 async function resetAccount(id) {
-  if (!confirm("重置 " + id + "：生成新恢复密钥并清空云端全部版本。\n旧密文没有备份密码无法解密（用户连密码都丢了，留着也是死数据）；重置后用户用新密钥重新绑定、设置新密码。确定吗？")) return;
-  const d = await api("/admin/api/accounts/" + id + "/reset", { method: "POST" });
-  $("resetKey").textContent = d.recovery_key;
-  $("resetBox").hidden = false;
-  $("resetBox").scrollIntoView({ behavior: "smooth" });
+  if (!confirm("清空该用户的云端全部版本并吊销其登录会话？\n旧密文没有用户密码无法解密（留着也是死数据）；设备下次同步会重新上传。确定吗？")) return;
+  await api("/admin/api/accounts/" + id + "/reset", { method: "POST" });
   loadAccounts(); loadStats();
 }
 async function loadInvites() {
@@ -1275,6 +1486,10 @@ fn router(svc: Arc<Svc>) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/v1/register", post(register))
+        .route("/v1/login", post(login))
+        .route("/v1/login/params", get(login_params))
+        .route("/v1/logout", post(logout))
+        .route("/v1/passwd", post(passwd))
         .route("/v1/me", get(me))
         .route("/v1/backup", put(upload).get(download_latest))
         .route("/v1/backup/{version}", get(download_version))
@@ -1302,7 +1517,7 @@ fn router(svc: Arc<Svc>) -> Router {
 fn admin_cmd(db: &Connection, cmd: &str, arg: Option<&str>) -> i32 {
     match (cmd, arg) {
         ("stats", _) => {
-            let accounts: i64 = db.query_row("SELECT COUNT(*) FROM accounts", [], |r| r.get(0)).unwrap_or(0);
+            let users: i64 = db.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0)).unwrap_or(0);
             let versions: i64 = db.query_row("SELECT COUNT(*) FROM versions", [], |r| r.get(0)).unwrap_or(0);
             let bytes: i64 = db
                 .query_row("SELECT COALESCE(SUM(size), 0) FROM versions", [], |r| r.get(0))
@@ -1310,37 +1525,37 @@ fn admin_cmd(db: &Connection, cmd: &str, arg: Option<&str>) -> i32 {
             let invites_left: i64 = db
                 .query_row("SELECT COUNT(*) FROM invites WHERE used_at IS NULL", [], |r| r.get(0))
                 .unwrap_or(0);
-            println!("账号 {accounts} 个，快照 {versions} 份，占用 {bytes} 字节，未用邀请码 {invites_left} 个");
+            println!("用户 {users} 个，快照 {versions} 份，占用 {bytes} 字节，未用邀请码 {invites_left} 个");
             0
         }
         ("list", _) => {
             let mut stmt = db
-                .prepare("SELECT id, status, created_at, last_upload_at, uploads, remark FROM accounts ORDER BY created_at")
+                .prepare("SELECT id, username, status, created_at, last_upload_at, uploads, remark FROM users ORDER BY created_at")
                 .unwrap();
-            let rows: Vec<(String, String, i64, Option<i64>, i64, String)> = stmt
+            let rows: Vec<(String, String, String, i64, Option<i64>, i64, String)> = stmt
                 .query_map([], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
                 })
                 .unwrap()
                 .filter_map(Result::ok)
                 .collect();
-            for (id, status, created, last, uploads, remark) in rows {
-                println!("{id}\t{status}\t创建于 {created}\t上次上传 {last:?}\t共 {uploads} 次\t备注 {remark}");
+            for (id, username, status, created, last, uploads, remark) in rows {
+                println!("{username}({id})\t{status}\t创建于 {created}\t上次上传 {last:?}\t共 {uploads} 次\t备注 {remark}");
             }
             0
         }
         ("disable" | "enable", Some(id)) => {
             let target = if cmd == "disable" { "disabled" } else { "active" };
             let n = db
-                .execute("UPDATE accounts SET status = ?2 WHERE id = ?1", rusqlite::params![id, target])
+                .execute("UPDATE users SET status = ?2 WHERE id = ?1", rusqlite::params![id, target])
                 .unwrap_or(0);
             println!("{id}: 更新 {n} 行，现在是 {target}");
             i32::from(n == 0)
         }
         ("delete", Some(id)) => {
-            db.execute("DELETE FROM versions WHERE account_id = ?1", [id]).ok();
-            let n = db.execute("DELETE FROM accounts WHERE id = ?1", [id]).unwrap_or(0);
-            println!("{id}: 删除 {n} 个账号及其全部快照");
+            db.execute("DELETE FROM versions WHERE user_id = ?1", [id]).ok();
+            let n = db.execute("DELETE FROM users WHERE id = ?1", [id]).unwrap_or(0);
+            println!("{id}: 删除 {n} 个用户及其全部快照");
             i32::from(n == 0)
         }
         ("invite", count) => {
@@ -1464,11 +1679,8 @@ mod tests {
         )
     }
 
-    fn auth_header(id: &str, key: &str) -> (header::HeaderName, axum::http::HeaderValue) {
-        (
-            header::AUTHORIZATION,
-            format!("Bearer {id}:{key}").parse().unwrap(),
-        )
+    fn auth_token(token: &str) -> (header::HeaderName, axum::http::HeaderValue) {
+        (header::AUTHORIZATION, format!("Bearer {token}").parse().unwrap())
     }
 
     async fn call(app: Router, method: &str, uri: &str, auth: Vec<(header::HeaderName, axum::http::HeaderValue)>, body: Option<Vec<u8>>) -> Response {
@@ -1483,25 +1695,59 @@ mod tests {
         app.oneshot(req).await.unwrap()
     }
 
-    async fn register_account(app: &Router) -> (String, String) {
-        let resp = call(app.clone(), "POST", "/v1/register", vec![], None).await;
+    /// 测试里的 auth_key 派生：不用真 PBKDF2（省时间），只要注册和登录算的是同一个值
+    fn derive_auth_key(password: &str, salt: &str) -> String {
+        sha256_hex(&format!("{password}|{salt}"))
+    }
+
+    fn reg_body(username: &str, password: &str, extra: Value) -> Vec<u8> {
+        let salt = sha256_hex(username); // 64 hex 字符，截断到 32 就是合法盐
+        let mut body = json!({
+            "username": username,
+            "salt": &salt[..32],
+            "kdf_iters": 50_000,
+            "auth_key": derive_auth_key(password, &salt[..32]),
+        });
+        for (k, v) in extra.as_object().unwrap_or(&serde_json::Map::new()) {
+            body[k] = v.clone();
+        }
+        body.to_string().into_bytes()
+    }
+
+    /// 注册并返回 (user_id, token, username, password)
+    async fn register_account(app: &Router, username: &str, password: &str) -> (String, String, String, String) {
+        let resp = call(app.clone(), "POST", "/v1/register", vec![], Some(reg_body(username, password, json!({})))).await;
         assert_eq!(resp.status(), StatusCode::OK);
         let body: Value =
             serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
-        (body["account_id"].as_str().unwrap().into(), body["recovery_key"].as_str().unwrap().into())
+        (
+            body["user_id"].as_str().unwrap().into(),
+            body["token"].as_str().unwrap().into(),
+            body["username"].as_str().unwrap().into(),
+            password.into(),
+        )
+    }
+
+    /// 按用户名+密码走真实登录流程（先取盐再派生），返回登录响应
+    async fn login_call(app: &Router, username: &str, password: &str) -> Response {
+        let resp = call(app.clone(), "GET", &format!("/v1/login/params?username={username}"), vec![], None).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let params: Value = serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+        let salt = params["salt"].as_str().unwrap().to_string();
+        let body = json!({ "username": username, "auth_key": derive_auth_key(password, &salt) }).to_string().into_bytes();
+        call(app.clone(), "POST", "/v1/login", vec![], Some(body)).await
     }
 
     #[tokio::test]
     async fn full_backup_lifecycle() {
         let (svc, _tmp) = svc(false, &[]);
         let app = router(Arc::clone(&svc));
-        let (id, key) = register_account(&app).await;
+        let (id, token, _username, _password) = register_account(&app, "alice", "password123").await;
         assert_eq!(id.len(), 12);
-        assert_eq!(key.len(), 43);
-        let auth = vec![auth_header(&id, &key)];
+        let auth = vec![auth_token(&token)];
 
-        // 凭证错误进不来
-        let resp = call(app.clone(), "GET", "/v1/me", vec![auth_header(&id, "bad")], None).await;
+        // 假令牌进不来
+        let resp = call(app.clone(), "GET", "/v1/me", vec![auth_token("bogus-token-0123456789abcdef")], None).await;
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 
         // 上传 → me → 下载最新
@@ -1559,16 +1805,67 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::OK);
         let resp = call(app.clone(), "DELETE", "/v1/account", auth, None).await;
         assert_eq!(resp.status(), StatusCode::OK);
-        let resp = call(app.clone(), "GET", "/v1/me", vec![auth_header(&id, &key)], None).await;
+        let resp = call(app.clone(), "GET", "/v1/me", vec![auth_token(&token)], None).await;
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    /// 登录/登出/改密码的凭证生命周期
+    #[tokio::test]
+    async fn login_logout_passwd_flow() {
+        let (svc, _tmp) = svc(false, &[]);
+        let app = router(Arc::clone(&svc));
+        let (id, token, _username, _password) = register_account(&app, "alice", "password123").await;
+
+        // 密码错 → 401；对 → 换出第二个令牌，两个令牌同时有效
+        let wrong = json!({"username": "alice", "auth_key": derive_auth_key("wrong-pass", &sha256_hex("alice")[..32])})
+            .to_string()
+            .into_bytes();
+        let resp = call(app.clone(), "POST", "/v1/login", vec![], Some(wrong)).await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        let resp = login_call(&app, "alice", "password123").await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+        let token2 = body["token"].as_str().unwrap().to_string();
+        assert_ne!(token2, token);
+        assert_eq!(call(app.clone(), "GET", "/v1/me", vec![auth_token(&token)], None).await.status(), StatusCode::OK);
+        assert_eq!(call(app.clone(), "GET", "/v1/me", vec![auth_token(&token2)], None).await.status(), StatusCode::OK);
+
+        // 改密码：换凭证后其它会话吊销，旧密码登录不了，新密码可以
+        let new_salt = sha256_hex("alice-new");
+        let passwd_body = json!({
+            "salt": &new_salt[..32],
+            "kdf_iters": 50_000,
+            "auth_key": derive_auth_key("newpass456", &new_salt[..32]),
+        })
+        .to_string()
+        .into_bytes();
+        let resp = call(app.clone(), "POST", "/v1/passwd", vec![auth_token(&token)], Some(passwd_body)).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(call(app.clone(), "GET", "/v1/me", vec![auth_token(&token2)], None).await.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(call(app.clone(), "GET", "/v1/me", vec![auth_token(&token)], None).await.status(), StatusCode::OK);
+        // params 返回的是新盐；旧密码按新盐派生出来对不上 verifier → 401
+        let resp = login_call(&app, "alice", "password123").await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        let resp = login_call(&app, "alice", "newpass456").await;
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // 登出后令牌立刻失效
+        let resp = call(app.clone(), "POST", "/v1/logout", vec![auth_token(&token)], None).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let resp = call(app.clone(), "GET", "/v1/me", vec![auth_token(&token)], None).await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        // 用户名被占用不能重复注册
+        let resp = call(app.clone(), "POST", "/v1/register", vec![], Some(reg_body("alice", "whatever1", json!({})))).await;
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let _ = id;
     }
 
     #[tokio::test]
     async fn rejects_non_backup_and_oversize() {
         let (svc, _tmp) = svc(false, &[]);
         let app = router(Arc::clone(&svc));
-        let (id, key) = register_account(&app).await;
-        let auth = vec![auth_header(&id, &key)];
+        let (_id, token, _, _) = register_account(&app, "alice", "password123").await;
+        let auth = vec![auth_token(&token)];
 
         // 不是备份文件（没有魔数）
         let resp = call(app.clone(), "PUT", "/v1/backup", auth.clone(), Some(b"hello world".to_vec())).await;
@@ -1586,14 +1883,14 @@ mod tests {
         let app = router(Arc::clone(&svc));
 
         // 没带邀请码、带错邀请码都被拒；正确邀请码只能用一次
-        let resp = call(app.clone(), "POST", "/v1/register", vec![], None).await;
+        let resp = call(app.clone(), "POST", "/v1/register", vec![], Some(reg_body("alice", "password123", json!({})))).await;
         assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
         let resp = call(
             app.clone(),
             "POST",
             "/v1/register",
             vec![],
-            Some(json!({ "invite": "nope" }).to_string().into_bytes()),
+            Some(reg_body("alice", "password123", json!({ "invite": "nope" }))),
         )
         .await;
         assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
@@ -1602,7 +1899,7 @@ mod tests {
             "POST",
             "/v1/register",
             vec![],
-            Some(json!({ "invite": "WELCOME" }).to_string().into_bytes()),
+            Some(reg_body("alice", "password123", json!({ "invite": "WELCOME" }))),
         )
         .await;
         assert_eq!(resp.status(), StatusCode::OK);
@@ -1611,7 +1908,7 @@ mod tests {
             "POST",
             "/v1/register",
             vec![],
-            Some(json!({ "invite": "WELCOME" }).to_string().into_bytes()),
+            Some(reg_body("bob", "password123", json!({ "invite": "WELCOME" }))),
         )
         .await;
         assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
@@ -1672,12 +1969,13 @@ mod tests {
             "POST",
             "/v1/register",
             vec![],
-            Some(json!({ "invite": codes[0] }).to_string().into_bytes()),
+            Some(reg_body("bob", "password123", json!({ "invite": codes[0] }))),
         )
         .await;
+        assert_eq!(resp.status(), StatusCode::OK);
         let body: Value = serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
-        let (id, key) = (body["account_id"].as_str().unwrap().to_string(), body["recovery_key"].as_str().unwrap().to_string());
-        let client_auth = vec![auth_header(&id, &key)];
+        let (id, token) = (body["user_id"].as_str().unwrap().to_string(), body["token"].as_str().unwrap().to_string());
+        let client_auth = vec![auth_token(&token)];
         let resp = call(app.clone(), "GET", "/v1/me", client_auth.clone(), None).await;
         assert_eq!(resp.status(), StatusCode::OK);
 
@@ -1752,8 +2050,8 @@ mod tests {
         let cookie_h = |token: &str| vec![(header::COOKIE, format!("{ADMIN_COOKIE}={token}").parse().unwrap())];
 
         // 宽松注册：不带邀请码直接成功
-        let (id, key) = register_account(&app).await;
-        let client_auth = vec![auth_header(&id, &key)];
+        let (id, token, _username, _pw) = register_account(&app, "alice", "password123").await;
+        let client_auth = vec![auth_token(&token)];
         let blob1 = [MAGIC.as_slice(), b"cipher-1".as_slice()].concat();
         let resp = call(app.clone(), "PUT", "/v1/backup?base=0", client_auth.clone(), Some(blob1.clone())).await;
         assert_eq!(resp.status(), StatusCode::OK);
@@ -1791,15 +2089,17 @@ mod tests {
             assert_eq!(&body[..], &blob1[..]);
         }
 
-        // 重置：旧恢复密钥作废，新密钥可用，云端版本清空
+        // 清空云端：版本没了、会话吊销（设备必须重新同步）
         let resp = admin_post(&app, &auth, &format!("/admin/api/accounts/{id}/reset"), json!({})).await;
         assert_eq!(resp.status(), StatusCode::OK);
-        let body: Value = serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
-        let new_key = body["recovery_key"].as_str().unwrap().to_string();
         let resp = call(app.clone(), "GET", "/v1/me", client_auth.clone(), None).await;
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
-        let resp = call(app.clone(), "GET", "/v1/me", vec![auth_header(&id, &new_key)], None).await;
+        // 重新登录后看到空云端
+        let resp = login_call(&app, "alice", "password123").await;
         assert_eq!(resp.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+        let fresh_token = body["token"].as_str().unwrap().to_string();
+        let resp = call(app.clone(), "GET", "/v1/me", vec![auth_token(&fresh_token)], None).await;
         let body: Value = serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
         assert_eq!(body["versions"], json!(0));
         assert_eq!(body["latest_version"], json!(0));
@@ -1807,7 +2107,7 @@ mod tests {
         // 运行时开关：打开后注册要邀请码，再关掉恢复宽松
         let resp = admin_post(&app, &auth, "/admin/api/config", json!({"invite_required": true})).await;
         assert_eq!(resp.status(), StatusCode::OK);
-        let resp = call(app.clone(), "POST", "/v1/register", vec![], None).await;
+        let resp = call(app.clone(), "POST", "/v1/register", vec![], Some(reg_body("bob1", "password123", json!({})))).await;
         assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
         let resp = admin_post(&app, &auth, "/admin/api/invites", json!({"count": 1})).await;
         let body: Value = serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
@@ -1817,13 +2117,13 @@ mod tests {
             "POST",
             "/v1/register",
             vec![],
-            Some(json!({ "invite": code }).to_string().into_bytes()),
+            Some(reg_body("bob1", "password123", json!({ "invite": code }))),
         )
         .await;
         assert_eq!(resp.status(), StatusCode::OK);
         let resp = admin_post(&app, &auth, "/admin/api/config", json!({"invite_required": false})).await;
         assert_eq!(resp.status(), StatusCode::OK);
-        let resp = call(app.clone(), "POST", "/v1/register", vec![], None).await;
+        let resp = call(app.clone(), "POST", "/v1/register", vec![], Some(reg_body("bob2", "password123", json!({})))).await;
         assert_eq!(resp.status(), StatusCode::OK);
 
         // 换管理员密码后旧会话作废

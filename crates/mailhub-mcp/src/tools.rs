@@ -372,7 +372,7 @@ impl MailTools {
 
     #[tool(
         name = "mail_backup",
-        description = "在线备份管理（账号、授权码、通讯录、偏好的加密备份，换电脑可用）。\nstatus：看是否开启、服务器是否可达、上次上传时间；\nregister：开启（password=备份密码，至少 6 位）。成功后必须让用户立刻去设置页保存恢复密钥，丢了就找不回备份；\nbind：换电脑时绑定已有备份（account_id + recovery_key + password 三件套）；\nupload：立即上传一份；\nrestore：把服务器上的备份恢复到本机（password 不填用存好的）；\nchange_password：改备份密码并清掉旧密码加密的历史版本；\nunlink：解绑本机，wipe_server=true 时同时清空服务器数据；\nkey：查看恢复密钥（敏感信息，只转述给用户本人，不要写进任何文件或对话记录以外的位置）。",
+        description = "云端账号管理：账号、授权码、通讯录、偏好的加密备份，多台电脑登录同一账号即可同步。\nstatus：看登录状态、服务器是否可达、上次上传时间；\nregister：注册云端账号（username + password，至少 6 位），成功后自动开始备份；\nlogin：在本机登录已有账号（换电脑/会话过期后用）；\nlogout：退出登录（云端账号和数据不动）；\nupload：立即上传一份；\nrestore：把服务器上的备份恢复到本机（password 不填用存好的）；\nchange_password：改密码并清掉旧密码加密的历史版本，其它设备的登录会全部失效；\nunlink：删除云端账号，delete_cloud=true 时连服务器上的账号和数据一起删（不可恢复）。",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     async fn backup(&self, Parameters(a): Parameters<BackupArgs>) -> Result<String, ErrorData> {
@@ -386,41 +386,44 @@ impl MailTools {
                 }
                 let v = self.hub.get(&with_query("/online", &q)).await?;
                 Ok(fmt::to_text(&json!({
-                    "enabled": v["enabled"],
+                    "logged_in": v["logged_in"],
+                    "username": v["username"],
                     "server": v["server"],
-                    "account_id": v["account_id"],
+                    "needs_relogin": v["needs_relogin"],
                     "reachable": v["reachable"],
                     "last_upload_at": v["last_upload_at"],
                     "last_version": v["last_version"],
                     "last_bytes": v["last_bytes"],
                     "fail_count": v["fail_count"],
                     "last_error": v["last_error"],
-                    "has_recovery_key_saved": v["has_recovery"],
                 })))
             }
             "register" => {
-                let password = a.password.clone().ok_or_else(|| invalid("register 需要 password（备份密码，至少 6 位）"))?;
-                let body = json!({ "password": password, "invite": a.invite });
+                let username = a.username.clone().ok_or_else(|| invalid("register 需要 username"))?;
+                let password = a.password.clone().ok_or_else(|| invalid("register 需要 password（至少 6 位）"))?;
+                let body = json!({ "username": username, "password": password, "invite": a.invite });
                 let v = self.hub.post_slow("/online/register", Some(&body)).await?;
                 Ok(fmt::to_text(&json!({
                     "ok": true,
-                    "account_id": v["account_id"],
+                    "username": v["username"],
                     "upload": v["upload"],
-                    "下一步": "已开启在线备份。请让用户立刻到 MailHub 设置页点「查看恢复密钥」并保存（password 也要记牢），否则换电脑时找不回备份",
+                    "提示": "云端账号已注册并开始自动备份；密码请用户自己记牢，换电脑登录同一账号即可同步",
                 })))
             }
-            "bind" => {
-                let account_id = a.account_id.clone().ok_or_else(|| invalid("bind 需要 account_id"))?;
-                let recovery_key = a.recovery_key.clone().ok_or_else(|| invalid("bind 需要 recovery_key"))?;
-                let password = a.password.clone().ok_or_else(|| invalid("bind 需要 password"))?;
-                let body = json!({ "account_id": account_id, "recovery_key": recovery_key, "password": password });
-                let me = self.hub.post_slow("/online/bind", Some(&body)).await?;
+            "login" => {
+                let username = a.username.clone().ok_or_else(|| invalid("login 需要 username"))?;
+                let password = a.password.clone().ok_or_else(|| invalid("login 需要 password"))?;
+                let body = json!({ "username": username, "password": password });
+                let v = self.hub.post_slow("/online/login", Some(&body)).await?;
                 Ok(fmt::to_text(&json!({
                     "ok": true,
-                    "versions": me["versions"],
-                    "used_bytes": me["used_bytes"],
-                    "提示": "已绑定服务器上的备份。要恢复到本机请再调 action=restore",
+                    "username": v["username"],
+                    "提示": "已登录。之后改动会自动同步上来；要把云端数据拉到本机请再调 action=restore",
                 })))
+            }
+            "logout" => {
+                self.hub.post("/online/logout", None).await?;
+                Ok(fmt::to_text(&json!({ "ok": true })))
             }
             "upload" => {
                 let v = self.hub.post_slow("/online/upload", None).await?;
@@ -434,24 +437,15 @@ impl MailTools {
             "change_password" => {
                 let new_password = a.new_password.clone().ok_or_else(|| invalid("change_password 需要 new_password"))?;
                 let v = self.hub.post_slow("/online/password", Some(&json!({ "new_password": new_password }))).await?;
-                Ok(fmt::to_text(&json!({ "ok": true, "version": v["version"], "提示": "服务器上的历史版本已清空，新密码生效" })))
+                Ok(fmt::to_text(&json!({ "ok": true, "version": v["version"], "提示": "服务器上的历史版本已清空，新密码生效；其它设备需要重新登录" })))
             }
             "unlink" => {
-                let body = json!({ "wipe_server": a.wipe_server.unwrap_or(false) });
+                let body = json!({ "delete_cloud": a.delete_cloud.unwrap_or(false) });
                 self.hub.post("/online/unlink", Some(&body)).await?;
-                Ok(fmt::to_text(&json!({ "ok": true, "wipe_server": body["wipe_server"] })))
-            }
-            "key" => {
-                let v = self.hub.get("/online/key").await?;
-                Ok(fmt::to_text(&json!({
-                    "account_id": v["account_id"],
-                    "recovery_key": v["recovery_key"],
-                    "server": v["server"],
-                    "注意": "这是恢复密钥，只转述给用户本人；bind 时还要备份密码（用户自己记的那个）",
-                })))
+                Ok(fmt::to_text(&json!({ "ok": true, "delete_cloud": body["delete_cloud"] })))
             }
             other => Err(invalid(format!(
-                "不认识的操作 {other}。可用：status、register、bind、upload、restore、change_password、unlink、key"
+                "不认识的操作 {other}。可用：status、register、login、logout、upload、restore、change_password、unlink"
             ))),
         }
     }

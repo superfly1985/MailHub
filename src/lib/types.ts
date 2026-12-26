@@ -331,19 +331,21 @@ export interface RestoreReport {
   contacts_kept: number;
 }
 
-/** 在线备份的状态（GET /api/online） */
+/** 云端账号的状态（GET /api/online） */
 export interface OnlineStatus {
   enabled: boolean;
+  logged_in: boolean;
   server: string;
-  account_id: string;
+  username: string;
+  user_id: string;
   registered_at: number;
   last_upload_at: number;
   last_version: number;
   last_bytes: number;
   last_error: string | null;
   fail_count: number;
+  needs_relogin: boolean;
   has_password: boolean;
-  has_recovery: boolean;
   // ping 时才有
   reachable?: boolean | null;
   invite_required?: boolean | null;
@@ -351,10 +353,10 @@ export interface OnlineStatus {
   probe_error?: string | null;
 }
 
-/** 注册在线备份的响应：恢复密钥只在这里出现一次 */
+/** 注册云端账号的响应 */
 export interface OnlineRegisterResult {
-  account_id: string;
-  recovery_key: string;
+  user_id: string;
+  username: string;
   max_versions?: number;
   upload: { version?: number; size?: number; error?: string };
 }

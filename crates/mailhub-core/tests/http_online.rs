@@ -1,4 +1,4 @@
-//! 在线备份接口的集成测试：HTTP 层（含阻塞线程池）+ 假备份服务器，全链路走通。
+//! 云端账号接口的集成测试：HTTP 层（含阻塞线程池）+ 假备份服务器，全链路走通。
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -30,15 +30,15 @@ impl SecretStore for MemStore {
     }
 }
 
-/// 最小假服务器：只回 health/register/me/backup，鉴权字符串比对
+/// 最小假服务器：只回 health/register/login/me/backup，鉴权就是令牌比对
 fn fake_server() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let stop = Arc::new(AtomicBool::new(false));
     let stop2 = Arc::clone(&stop);
     std::thread::spawn(move || {
-        let mut id = String::new();
-        let mut key = String::new();
+        let mut creds: Option<(String, String, u32, String)> = None; // username, salt, iters, auth_key
+        let mut token = String::new();
         let mut versions: Vec<Vec<u8>> = Vec::new();
         while let Ok((stream, _)) = listener.accept() {
             if stop2.load(Ordering::Relaxed) {
@@ -77,24 +77,52 @@ fn fake_server() -> String {
             if len > 0 && reader.read_exact(&mut body).is_err() {
                 break;
             }
+            let logged_in = !token.is_empty() && auth == format!("Bearer {token}");
             let (code, out): (u16, Vec<u8>) = match (method.as_str(), path.as_str()) {
                 ("GET", "/health") => (200, json!({"ok": true, "invite_required": false}).to_string().into_bytes()),
                 ("POST", "/v1/register") => {
-                    id = "slot0011223344".into();
-                    key = "rk-integration-test".into();
-                    (200, json!({"account_id": id, "recovery_key": key, "max_versions": 5}).to_string().into_bytes())
+                    let p: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                    let username = p["username"].as_str().unwrap_or("").to_string();
+                    if username.is_empty() {
+                        (422, json!({"kind": "config", "message": "这个用户名已经被注册了"}).to_string().into_bytes())
+                    } else {
+                        creds = Some((username.clone(), p["salt"].as_str().unwrap_or("").into(), p["kdf_iters"].as_u64().unwrap_or(0) as u32, p["auth_key"].as_str().unwrap_or("").into()));
+                        token = "tk-registered".into();
+                        (200, json!({"token": token, "user_id": "user1", "username": username, "max_versions": 5}).to_string().into_bytes())
+                    }
                 }
-                ("PUT", "/v1/backup") if auth == format!("Bearer {id}:{key}") && body.starts_with(b"MAILHUBBK1") => {
-                    versions.clear();
+                ("GET", "/v1/login/params") => {
+                    let name = full_path.split('?').nth(1).unwrap_or("");
+                    let name = name.split('&').find_map(|p| p.strip_prefix("username=")).unwrap_or("");
+                    match creds.as_ref().filter(|(u, _, _, _)| u == name) {
+                        Some((_, salt, iters, _)) => (200, json!({"salt": salt, "kdf_iters": iters}).to_string().into_bytes()),
+                        None => (404, json!({"kind": "not_found", "message": "参数缺失"}).to_string().into_bytes()),
+                    }
+                }
+                ("POST", "/v1/login") => {
+                    let p: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                    let username = p["username"].as_str().unwrap_or("");
+                    let auth_key = p["auth_key"].as_str().unwrap_or("");
+                    match creds.as_ref().filter(|(u, _, _, k)| u == username && k == auth_key) {
+                        Some((u, _, _, _)) => {
+                            token = "tk-login".into();
+                            (200, json!({"token": token, "user_id": "user1", "username": u, "max_versions": 5}).to_string().into_bytes())
+                        }
+                        None => (401, json!({"kind": "auth", "message": "用户名或密码不对"}).to_string().into_bytes()),
+                    }
+                }
+                ("POST", "/v1/logout") if logged_in => {
+                    token.clear();
+                    (200, json!({"ok": true}).to_string().into_bytes())
+                }
+                ("PUT", "/v1/backup") if logged_in && body.starts_with(b"MAILHUBBK1") => {
                     versions.push(body.clone());
                     (200, json!({"version": versions.len(), "size": body.len(), "max_versions": 5}).to_string().into_bytes())
                 }
-                ("GET", "/v1/me") if auth == format!("Bearer {id}:{key}") => {
-                    (200, json!({"account_id": id, "versions": versions.len(), "used_bytes": 1}).to_string().into_bytes())
+                ("GET", "/v1/me") if logged_in => {
+                    (200, json!({"account_id": "user1", "versions": versions.len(), "latest_version": versions.len(), "used_bytes": 1}).to_string().into_bytes())
                 }
-                ("GET", "/v1/backup") if auth == format!("Bearer {id}:{key}") => {
-                    (200, versions.last().cloned().unwrap_or_default())
-                }
+                ("GET", "/v1/backup") if logged_in => (200, versions.last().cloned().unwrap_or_default()),
                 _ => (401, json!({"kind": "auth", "message": "鉴权失败"}).to_string().into_bytes()),
             };
             let head = format!("HTTP/1.1 {code} T\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n", out.len());
@@ -125,23 +153,28 @@ async fn online_backup_http_endpoints() {
         .set_kv("online", &json!({"server": base}).to_string())
         .unwrap();
 
-    // 未开启时的状态 + 探测
+    // 未登录时的状态 + 探测
     let (status, v) = call(&router, "GET", "/api/online?ping=1", None).await;
     assert_eq!(status, 200, "{v}");
     assert_eq!(v["enabled"], json!(false));
+    assert_eq!(v["logged_in"], json!(false));
     assert_eq!(v["reachable"], json!(true));
     assert_eq!(v["invite_required"], json!(false));
 
-    // 注册：HTTP 层走阻塞线程池，密钥只在注册响应里出现一次
-    let (status, v) = call(&router, "POST", "/api/online/register", Some(json!({"password": "password123"}))).await;
+    // 注册：HTTP 层走阻塞线程池，用户名/密码缺一不可
+    let (status, err) = call(&router, "POST", "/api/online/register", Some(json!({"password": "password123"}))).await;
+    assert_eq!(status, 422, "{err}");
+    let (status, v) = call(&router, "POST", "/api/online/register", Some(json!({"username": "alice", "password": "password123"}))).await;
     assert_eq!(status, 200, "{v}");
     assert_eq!(v["upload"]["version"], json!(1));
-    assert!(v["recovery_key"].as_str().unwrap().len() > 8);
+    assert_eq!(v["username"], json!("alice"));
 
-    // 状态：enabled + 最近上传
+    // 状态：已登录 + 最近上传
     let (status, v) = call(&router, "GET", "/api/online", None).await;
     assert_eq!(status, 200, "{v}");
     assert_eq!(v["enabled"], json!(true));
+    assert_eq!(v["logged_in"], json!(true));
+    assert_eq!(v["username"], json!("alice"));
     assert_eq!(v["last_version"], json!(1));
 
     // 手动上传 + 恢复
@@ -150,7 +183,15 @@ async fn online_backup_http_endpoints() {
     let (status, v) = call(&router, "POST", "/api/online/restore", Some(json!({}))).await;
     assert_eq!(status, 200, "{v}");
 
-    // 缺密码的注册被参数校验拦下
-    let (status, err) = call(&router, "POST", "/api/online/register", Some(json!({}))).await;
+    // 登出后上传被拦（未登录）
+    let (status, v) = call(&router, "POST", "/api/online/logout", None).await;
+    assert_eq!(status, 200, "{v}");
+    let (status, err) = call(&router, "POST", "/api/online/upload", None).await;
     assert_eq!(status, 422, "{err}");
+
+    // 重新登录，接着能传
+    let (status, v) = call(&router, "POST", "/api/online/login", Some(json!({"username": "alice", "password": "password123"}))).await;
+    assert_eq!(status, 200, "{v}");
+    let (status, _) = call(&router, "POST", "/api/online/upload", None).await;
+    assert_eq!(status, 200);
 }

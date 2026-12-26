@@ -120,16 +120,16 @@ export const api = {
   exportBackup: (password: string, path: string) => call<BackupContents>("POST", "backup/export", { password, path }),
   importBackup: (path: string, password: string) => call<RestoreReport>("POST", "backup/import", { path, password }),
 
-  // 在线备份
+  // 云端账号（注册/登录后自动备份，多台电脑共用一个账号）
   onlineStatus: (ping = false) => call<OnlineStatus>("GET", `online${qs({ ping: ping ? 1 : undefined })}`),
-  onlineRegister: (password: string, invite?: string) => call<OnlineRegisterResult>("POST", "online/register", { password, invite }),
-  onlineBind: (accountId: string, recoveryKey: string, password: string) =>
-    call<OnlineStatus>("POST", "online/bind", { account_id: accountId, recovery_key: recoveryKey, password }),
+  onlineRegister: (username: string, password: string, invite?: string) =>
+    call<OnlineRegisterResult>("POST", "online/register", { username, password, invite }),
+  onlineLogin: (username: string, password: string) => call<{ user_id: string; username: string }>("POST", "online/login", { username, password }),
+  onlineLogout: () => call<{ ok: true }>("POST", "online/logout"),
   onlineUpload: () => call<{ version: number; size: number }>("POST", "online/upload"),
   onlineRestore: (password?: string) => call<RestoreReport>("POST", "online/restore", { password: password ?? null }),
   onlineChangePassword: (newPassword: string) => call<{ version: number }>("POST", "online/password", { new_password: newPassword }),
-  onlineUnlink: (wipeServer: boolean) => call<{ ok: true }>("POST", "online/unlink", { wipe_server: wipeServer }),
-  onlineRecoveryKey: () => call<{ account_id: string; recovery_key: string; server: string }>("GET", "online/key"),
+  onlineUnlink: (deleteCloud: boolean) => call<{ ok: true }>("POST", "online/unlink", { delete_cloud: deleteCloud }),
 };
 
 // 不走接口的系统功能

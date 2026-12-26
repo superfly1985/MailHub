@@ -185,26 +185,23 @@ pub struct SaveAttachmentArgs {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct BackupArgs {
-    /// 操作：status 看状态、register 开启在线备份、bind 换电脑绑定已有备份、upload 立即上传、restore 把服务器上的备份恢复到本机、change_password 改备份密码、unlink 解绑、key 查看恢复密钥
+    /// 操作：status 看登录和同步状态、register 注册云端账号并开始备份、login 在本机登录已有账号（换电脑）、logout 退出登录、upload 立即上传、restore 把服务器上的备份恢复到本机、change_password 改密码、unlink 删除云端账号
     pub action: String,
-    /// register/bind：备份密码（至少 6 位，加密备份内容用，服务器不知道它）
+    /// register/login：云端账号用户名（2-32 位，字母数字和 . _ - @）
+    #[serde(default)]
+    pub username: Option<String>,
+    /// register/login：密码（至少 6 位，加密备份内容用，服务器不知道它）
     #[serde(default)]
     pub password: Option<String>,
     /// register：邀请码（服务器开启邀请制时）
     #[serde(default)]
     pub invite: Option<String>,
-    /// bind：服务器上的备份 ID（12 位）
-    #[serde(default)]
-    pub account_id: Option<String>,
-    /// bind：恢复密钥（43 位，之前开启时保存下来的）
-    #[serde(default)]
-    pub recovery_key: Option<String>,
-    /// change_password：新备份密码
+    /// change_password：新密码
     #[serde(default)]
     pub new_password: Option<String>,
-    /// unlink：是否同时清空服务器上的备份数据（默认 false，只解绑本机）
+    /// unlink：是否连服务器上的账号和数据一起删（默认 false，只退出本机）
     #[serde(default)]
-    pub wipe_server: Option<bool>,
+    pub delete_cloud: Option<bool>,
     /// status：是否探测服务器在线，默认 true
     #[serde(default)]
     pub ping: Option<bool>,

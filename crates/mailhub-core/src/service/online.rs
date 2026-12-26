@@ -1,16 +1,20 @@
-//! 在线备份客户端：把备份密文传到自己的备份服务器（mailhub-backupd）。
-//! 零知识：服务器只存密文和恢复密钥的哈希，两个本地秘密都在系统凭据库里——
-//! 恢复密钥（服务器上的身份凭据）、备份密码（加密用，从不上传）。
+//! 云端账号（设置里的「账号管理」）：本地注册/登录用户名 + 密码，登录后自动把
+//! 账号/通讯录/偏好备份到自己的备份服务器，换电脑登录同一账号就能同步回来。
+//! 零知识不变：密码不出本机——客户端用 PBKDF2(密码, 盐) 派生 auth_key 发给
+//! 服务器，服务器只存它的哈希当登录凭证；备份密文仍然用密码直接加密。
 //!
-//! 账号、通讯录、偏好变动后由 OnlineWorker 防抖上传；换电脑用「备份 ID +
-//! 恢复密钥 + 备份密码」三件套在新机上绑定并恢复。
+//! 账号、通讯录、偏好变动后由 OnlineWorker 防抖上传；多端同步靠版本基线：
+//! 上传带上自己见过的最新版本，云端有没见过的版本就先合并再推。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use pbkdf2::pbkdf2_hmac;
+use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::Sha256;
 
 use crate::db;
 use crate::error::{Error, Result};
@@ -22,9 +26,13 @@ use super::{Service, SyncManager};
 
 /// 自建备份服务的默认地址；MAILHUB_BACKUP_URL 可以整个换掉（自托管/测试）
 const DEFAULT_SERVER: &str = "https://mailhub-backup.meta-qa.cn";
-const KEY_RECOVERY: &str = "online:recovery_key";
-const KEY_PASSWORD: &str = "online:password";
-/// settings 表里存绑定状态的 key
+/// 会话令牌（服务器签发，30 天有效）和加密密码都在系统凭据库里
+const KEY_TOKEN: &str = "cloud:token";
+const KEY_PASSWORD: &str = "cloud:password";
+/// 旧版「恢复密钥」方案的遗留秘密键，启动检测到旧绑定时清掉
+const LEGACY_KEY_RECOVERY: &str = "online:recovery_key";
+const LEGACY_KEY_PASSWORD: &str = "online:password";
+/// settings 表里存云端账号状态的 key
 const KV_STATE: &str = "online";
 /// 与服务器约定的密文上限一致（mailhub-backupd 的 MAX_BLOB）
 const MAX_BLOB: usize = 2 * 1024 * 1024;
@@ -33,20 +41,25 @@ const OP_TIMEOUT: Duration = Duration::from_secs(30);
 const PING_TIMEOUT: Duration = Duration::from_secs(6);
 /// 自动上传的防抖窗口：worker 每 60 秒看一次脏标记
 const WORKER_TICK: Duration = Duration::from_secs(60);
+/// auth_key 派生的 PBKDF2 迭代次数，和备份密文的加密强度保持一致
+const AUTH_ROUNDS: u32 = 120_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct OnlineState {
     #[serde(default)]
     pub enabled: bool,
-    /// 实际在用的服务地址（注册/绑定时定下来，之后不再漂移）
+    /// 实际在用的服务地址（注册/登录时定下来，之后不再漂移）
     #[serde(default)]
     pub server: String,
     #[serde(default)]
-    pub account_id: String,
+    pub username: String,
+    #[serde(default)]
+    pub user_id: String,
     #[serde(default)]
     pub registered_at: i64,
     #[serde(default)]
     pub last_upload_at: i64,
+    /// 本地已消化（合并进本机）的最新云端版本；上传用它当基线
     #[serde(default)]
     pub last_version: i64,
     #[serde(default)]
@@ -55,11 +68,25 @@ pub struct OnlineState {
     pub last_error: Option<String>,
     #[serde(default)]
     pub fail_count: u32,
+    /// 会话失效（过期/被改密码吊销）后置位：不再自动重试，等用户重新登录
+    #[serde(default)]
+    pub needs_relogin: bool,
 }
 
 pub(crate) fn load_state(ctx: &Ctx) -> Result<OnlineState> {
     let raw = ctx.store.get_kv(KV_STATE)?;
-    Ok(raw.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
+    let st: OnlineState = raw.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    // 旧版「备份 ID + 恢复密钥」绑定：新协议下服务器数据已整体作废，
+    // 这里一次性清掉旧秘密并复位状态（保留服务器地址），等价于未登录
+    if st.enabled && st.username.is_empty() {
+        for k in [LEGACY_KEY_RECOVERY, LEGACY_KEY_PASSWORD, KEY_TOKEN] {
+            let _ = ctx.secrets.delete(k);
+        }
+        let st = OnlineState { server: st.server.clone(), ..Default::default() };
+        save_state(ctx, &st)?;
+        return Ok(st);
+    }
+    Ok(st)
 }
 
 pub(crate) fn save_state(ctx: &Ctx, st: &OnlineState) -> Result<()> {
@@ -77,22 +104,63 @@ fn server_base(st: &OnlineState) -> String {
         .unwrap_or_else(|| DEFAULT_SERVER.to_string())
 }
 
-fn recovery_key(ctx: &Ctx) -> Result<String> {
+fn session_token(ctx: &Ctx) -> Result<String> {
     ctx.secrets
-        .get(KEY_RECOVERY)?
+        .get(KEY_TOKEN)?
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| Error::config("恢复密钥丢失，请在设置里重新登录在线备份"))
+        .ok_or_else(|| Error::config("云端登录已过期，请重新登录"))
 }
 
-fn auth_header(ctx: &Ctx, st: &OnlineState) -> Result<String> {
-    Ok(format!("Bearer {}:{}", st.account_id, recovery_key(ctx)?))
+fn auth_header(ctx: &Ctx) -> Result<String> {
+    Ok(format!("Bearer {}", session_token(ctx)?))
+}
+
+/// 命中 401 就把状态标记成需要重新登录，自动重试到此为止
+fn mark_needs_relogin(ctx: &Ctx) -> Error {
+    if let Ok(mut st) = load_state(ctx) {
+        st.needs_relogin = true;
+        let _ = save_state(ctx, &st);
+    }
+    Error::config("云端登录已过期，请重新登录")
+}
+
+fn check_username(name: &str) -> Result<()> {
+    let n = name.trim();
+    let len_ok = (2..=32).contains(&n.chars().count());
+    let chars_ok = n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '@'));
+    if !len_ok || !chars_ok {
+        return Err(Error::config("用户名要 2-32 位，只能是字母、数字和 . _ - @"));
+    }
+    Ok(())
 }
 
 fn check_password(password: &str) -> Result<()> {
     if password.trim().chars().count() < 6 {
-        return Err(Error::config("备份密码至少 6 位，太短保护不住授权码"));
+        return Err(Error::config("密码至少 6 位，太短保护不住授权码"));
     }
     Ok(())
+}
+
+/// 登录凭证：PBKDF2-HMAC-SHA256(密码, 盐)。盐是随机 32 位 hex，注册/改密码时
+/// 本地生成；登录时从服务器按用户名取回。auth_key 的哈希存在服务器上
+fn derive_auth_key(password: &str, salt: &str, iters: u32) -> String {
+    let mut out = [0u8; 32];
+    pbkdf2_hmac::<Sha256>(password.as_bytes(), salt.as_bytes(), iters, &mut out);
+    let mut s = String::with_capacity(64);
+    for b in out {
+        s.push_str(&format!("{b:02x}"));
+    }
+    s
+}
+
+fn random_salt() -> String {
+    let mut buf = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut buf);
+    let mut s = String::with_capacity(32);
+    for b in buf {
+        s.push_str(&format!("{b:02x}"));
+    }
+    s
 }
 
 /// 探测服务器在线状态。失败不报错，把 reachable=false 交出去
@@ -116,21 +184,21 @@ fn probe(base: &str) -> Value {
 /// `password_override` 给改密码流程用：新 blob 必须用新密码加密，而这时
 /// 凭据库里存的还是旧密码。成功后把本地状态里的上传记录刷新。
 ///
-/// 多台电脑共用一个槽位：上传带基线版本（我见过的最新版），服务器发现基线
+/// 多台电脑登录同一账号：上传带基线版本（我见过的最新版），服务器发现基线
 /// 落后就回 409；这时先拉云端最新版合并进本地（账号按邮箱归并、通讯录并集），
 /// 让这份快照把两边的数据都带上再推。判定看服务器的版本号，不看各机器的时钟。
 fn upload_current(ctx: &Ctx, sync: &SyncManager, prune: bool, password_override: Option<&str>) -> Result<Value> {
     let st = load_state(ctx)?;
-    if !st.enabled || st.account_id.is_empty() {
-        return Err(Error::config("还没有开启在线备份"));
+    if !st.enabled || st.username.is_empty() {
+        return Err(Error::config("还没有登录云端账号"));
     }
     let base = server_base(&st);
-    let auth = auth_header(ctx, &st)?;
+    let auth = auth_header(ctx)?;
     let stored_password = ctx
         .secrets
         .get(KEY_PASSWORD)?
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| Error::config("备份密码丢失，请重新设置在线备份"))?;
+        .ok_or_else(|| Error::config("云端密码丢失，请重新登录"))?;
     let encrypt_password = password_override.unwrap_or(&stored_password);
 
     let mut seen = st.last_version.max(0);
@@ -138,7 +206,7 @@ fn upload_current(ctx: &Ctx, sync: &SyncManager, prune: bool, password_override:
         // 云端有本地没见过的版本：先合并（解密用存好的旧密码——改密码场景下
         // 云端旧版本正是旧密码加密的）。快照必须在合并之后再收集，
         // 这样推上去的内容才带着两边的最新数据，不会把云端顶掉
-        let latest = latest_version(&base, &auth)?;
+        let latest = latest_version(ctx, &base, &auth)?;
         if latest > seen {
             merge_latest(ctx, sync, &base, &auth, &stored_password)?;
             seen = latest;
@@ -157,9 +225,12 @@ fn upload_current(ctx: &Ctx, sync: &SyncManager, prune: bool, password_override:
             Some(&blob),
             OP_TIMEOUT,
         )?;
+        if resp.status == 401 {
+            return Err(mark_needs_relogin(ctx));
+        }
         if resp.status == 409 {
             // 查完最新版到推送之间又有人传了：重新对齐基线再来一轮
-            seen = latest_version(&base, &auth)?;
+            seen = latest_version(ctx, &base, &auth)?;
             continue;
         }
         let v: Value = serde_json::from_slice(&resp.error_for_status()?.body)?;
@@ -176,19 +247,22 @@ fn upload_current(ctx: &Ctx, sync: &SyncManager, prune: bool, password_override:
 }
 
 /// 服务器上最新的版本号（/v1/me 的 latest_version）
-fn latest_version(base: &str, auth: &str) -> Result<i64> {
-    let resp = httpc::request("GET", &format!("{base}/v1/me"), &[("Authorization", auth)], None, OP_TIMEOUT)?
-        .error_for_status()?;
-    let v: Value = serde_json::from_slice(&resp.body)?;
+fn latest_version(ctx: &Ctx, base: &str, auth: &str) -> Result<i64> {
+    let resp = httpc::request("GET", &format!("{base}/v1/me"), &[("Authorization", auth)], None, OP_TIMEOUT)?;
+    if resp.status == 401 {
+        return Err(mark_needs_relogin(ctx));
+    }
+    let v: Value = serde_json::from_slice(&resp.error_for_status()?.body)?;
     Ok(v["latest_version"].as_i64().unwrap_or(0))
 }
 
 /// 拉云端最新备份并合并进本地数据库
 fn merge_latest(ctx: &Ctx, sync: &SyncManager, base: &str, auth: &str, password: &str) -> Result<()> {
-    let resp =
-        httpc::request("GET", &format!("{base}/v1/backup"), &[("Authorization", auth)], None, OP_TIMEOUT)?
-            .error_for_status()?;
-    let data: BackupData = serde_json::from_slice(&decrypt_backup(&resp.body, password)?)?;
+    let resp = httpc::request("GET", &format!("{base}/v1/backup"), &[("Authorization", auth)], None, OP_TIMEOUT)?;
+    if resp.status == 401 {
+        return Err(mark_needs_relogin(ctx));
+    }
+    let data: BackupData = serde_json::from_slice(&decrypt_backup(&resp.error_for_status()?.body, password)?)?;
     restore_backup_data(ctx, sync, data)?;
     Ok(())
 }
@@ -239,7 +313,8 @@ impl OnlineWorker {
                 Ok(s) => s,
                 Err(_) => continue,
             };
-            if !st.enabled || st.account_id.is_empty() {
+            // 需要重新登录时别再空转重试，等用户处理
+            if !st.enabled || st.username.is_empty() || st.needs_relogin {
                 continue;
             }
             match upload_current(&self.ctx, &self.sync, false, None) {
@@ -263,10 +338,10 @@ impl Service {
         self.online.mark_dirty();
     }
 
-    fn require_enabled(&self) -> Result<OnlineState> {
+    fn require_logged_in(&self) -> Result<OnlineState> {
         let st = load_state(&self.ctx)?;
-        if !st.enabled || st.account_id.is_empty() {
-            return Err(Error::config("还没有开启在线备份"));
+        if !st.enabled || st.username.is_empty() {
+            return Err(Error::config("还没有登录云端账号"));
         }
         Ok(st)
     }
@@ -275,18 +350,23 @@ impl Service {
     pub fn online_status(&self, ping: bool) -> Result<Value> {
         let st = load_state(&self.ctx)?;
         let base = server_base(&st);
+        let logged_in = st.enabled
+            && !st.username.is_empty()
+            && matches!(self.ctx.secrets.get(KEY_TOKEN), Ok(Some(t)) if !t.is_empty());
         let mut v = json!({
             "enabled": st.enabled,
+            "logged_in": logged_in,
             "server": base,
-            "account_id": st.account_id,
+            "username": st.username,
+            "user_id": st.user_id,
             "registered_at": st.registered_at,
             "last_upload_at": st.last_upload_at,
             "last_version": st.last_version,
             "last_bytes": st.last_bytes,
             "last_error": st.last_error,
             "fail_count": st.fail_count,
+            "needs_relogin": st.needs_relogin,
             "has_password": matches!(self.ctx.secrets.get(KEY_PASSWORD), Ok(Some(p)) if !p.is_empty()),
-            "has_recovery": matches!(self.ctx.secrets.get(KEY_RECOVERY), Ok(Some(p)) if !p.is_empty()),
         });
         if ping {
             let probe = probe(&base);
@@ -298,11 +378,21 @@ impl Service {
         Ok(v)
     }
 
-    /// 注册一个备份槽位并立刻上传第一份。恢复密钥只在这时出现一次，交给界面展示
-    pub fn online_register(&self, invite: Option<&str>, password: &str) -> Result<Value> {
+    /// 注册云端账号并立刻上传第一份。盐和 auth_key 都在本地算好，
+    /// 服务器只收 auth_key（它存哈希当凭证），密码本体不出本机
+    pub fn online_register(&self, username: &str, password: &str, invite: Option<&str>) -> Result<Value> {
+        let username = username.trim();
+        check_username(username)?;
         check_password(password)?;
         let base = server_base(&load_state(&self.ctx)?);
-        let body = serde_json::to_vec(&json!({ "invite": invite.unwrap_or("") }))?;
+        let salt = random_salt();
+        let body = serde_json::to_vec(&json!({
+            "username": username,
+            "salt": salt,
+            "kdf_iters": AUTH_ROUNDS,
+            "auth_key": derive_auth_key(password, &salt, AUTH_ROUNDS),
+            "invite": invite.unwrap_or(""),
+        }))?;
         let resp = httpc::request(
             "POST",
             &format!("{base}/v1/register"),
@@ -312,63 +402,109 @@ impl Service {
         )?
         .error_for_status()?;
         let v: Value = serde_json::from_slice(&resp.body)?;
-        let account_id = v["account_id"].as_str().unwrap_or_default().to_string();
-        let recovery = v["recovery_key"].as_str().unwrap_or_default().to_string();
-        if account_id.is_empty() || recovery.is_empty() {
+        let token = v["token"].as_str().unwrap_or_default().to_string();
+        let user_id = v["user_id"].as_str().unwrap_or_default().to_string();
+        if token.is_empty() || user_id.is_empty() {
             return Err(Error::protocol("服务器返回的注册结果不完整"));
         }
-        self.ctx.secrets.set(KEY_RECOVERY, &recovery)?;
+        self.ctx.secrets.set(KEY_TOKEN, &token)?;
         self.ctx.secrets.set(KEY_PASSWORD, password.trim())?;
         save_state(
             &self.ctx,
             &OnlineState {
                 enabled: true,
                 server: base,
-                account_id: account_id.clone(),
+                username: username.to_string(),
+                user_id,
                 registered_at: db::now(),
+                // 新账号：云端从零开始，第一份直接推
+                last_version: 0,
                 ..Default::default()
             },
         )?;
         // 第一份立刻传；失败不推翻注册（状态里能看到 last_error）
         let upload = upload_current(&self.ctx, &self.sync, false, None).map(|v| json!({ "version": v["version"], "size": v["size"] })).unwrap_or_else(|e| json!({ "error": e.to_string() }));
         Ok(json!({
-            "account_id": account_id,
-            "recovery_key": recovery,
+            "user_id": v["user_id"],
+            "username": username,
             "max_versions": v["max_versions"],
             "upload": upload,
         }))
     }
 
-    /// 在新电脑上用三件套绑定已有备份。恢复密钥当场验证，密码则用服务器上的
-    /// 最新备份试解一次——存进去之前确认它真的解得开
-    pub fn online_bind(&self, account_id: &str, recovery_key: &str, password: &str) -> Result<Value> {
-        let base = server_base(&load_state(&self.ctx)?);
-        let auth = format!("Bearer {}:{}", account_id.trim(), recovery_key.trim());
-        let resp = httpc::request("GET", &format!("{base}/v1/me"), &[("Authorization", &auth)], None, OP_TIMEOUT)?
-            .error_for_status()?;
-        let me: Value = serde_json::from_slice(&resp.body)?;
-        // 服务器上有历史备份就必须能解开，否则存了个错密码，将来恢复时才发现就晚了
-        if me["versions"].as_i64().unwrap_or(0) > 0 {
-            let dl = httpc::request("GET", &format!("{base}/v1/backup"), &[("Authorization", &auth)], None, OP_TIMEOUT)?
-                .error_for_status()?;
-            decrypt_backup(&dl.body, password).map_err(|_| Error::config("备份密码不对，解不开服务器上的备份"))?;
+    /// 登录已有账号：先按用户名取盐，本地派生 auth_key 再换会话令牌。
+    /// 同一账号在本机重新登录（如会话过期）保留同步进度；换新设备登录
+    /// 记 0——第一次上传会先拉云端合并，不会把云端旧数据顶掉
+    pub fn online_login(&self, username: &str, password: &str) -> Result<Value> {
+        let username = username.trim();
+        check_username(username)?;
+        check_password(password)?;
+        let prev = load_state(&self.ctx)?;
+        let base = server_base(&prev);
+        let resp = httpc::request(
+            "GET",
+            &format!("{base}/v1/login/params?username={username}"),
+            &[],
+            None,
+            OP_TIMEOUT,
+        )?
+        .error_for_status()?;
+        let params: Value = serde_json::from_slice(&resp.body)?;
+        let salt = params["salt"].as_str().unwrap_or_default().to_string();
+        let iters = params["kdf_iters"].as_u64().unwrap_or(0) as u32;
+        if salt.is_empty() || iters == 0 {
+            return Err(Error::protocol("服务器返回的登录参数不完整"));
         }
-        self.ctx.secrets.set(KEY_RECOVERY, recovery_key.trim())?;
+        let body = serde_json::to_vec(&json!({ "username": username, "auth_key": derive_auth_key(password, &salt, iters) }))?;
+        let resp = httpc::request(
+            "POST",
+            &format!("{base}/v1/login"),
+            &[("Content-Type", "application/json")],
+            Some(&body),
+            OP_TIMEOUT,
+        )?
+        .error_for_status()?;
+        let v: Value = serde_json::from_slice(&resp.body)?;
+        let token = v["token"].as_str().unwrap_or_default().to_string();
+        let user_id = v["user_id"].as_str().unwrap_or_default().to_string();
+        if token.is_empty() || user_id.is_empty() {
+            return Err(Error::protocol("服务器返回的登录结果不完整"));
+        }
+        self.ctx.secrets.set(KEY_TOKEN, &token)?;
         self.ctx.secrets.set(KEY_PASSWORD, password.trim())?;
+        let same = prev.enabled && prev.username == username;
         save_state(
             &self.ctx,
             &OnlineState {
                 enabled: true,
                 server: base,
-                account_id: account_id.trim().to_string(),
-                registered_at: db::now(),
-                // last_version 记的是「内容已经合并进本机的版本」。绑定方还没消化过
-                // 云端任何版本，记 0：第一次上传会先拉云端合并，不会把云端旧数据顶掉
-                last_version: 0,
-                ..Default::default()
+                username: username.to_string(),
+                user_id,
+                registered_at: if same { prev.registered_at } else { db::now() },
+                last_upload_at: if same { prev.last_upload_at } else { 0 },
+                last_version: if same { prev.last_version } else { 0 },
+                last_bytes: if same { prev.last_bytes } else { 0 },
+                needs_relogin: false,
+                fail_count: 0,
+                last_error: None,
             },
         )?;
-        Ok(me)
+        Ok(json!({ "user_id": v["user_id"], "username": username, "max_versions": v["max_versions"] }))
+    }
+
+    /// 退出登录：吊销本机会话令牌，云端账号和数据不动。
+    /// 保留用户名和同步进度，重新登录后接着走
+    pub fn online_logout(&self) -> Result<Value> {
+        let st = load_state(&self.ctx)?;
+        if st.enabled {
+            let auth = self.ctx.secrets.get(KEY_TOKEN).ok().flatten().map(|t| format!("Bearer {t}"));
+            if let Some(auth) = auth {
+                let _ = httpc::request("POST", &format!("{}/v1/logout", server_base(&st)), &[("Authorization", &auth)], None, OP_TIMEOUT);
+            }
+        }
+        self.ctx.secrets.delete(KEY_TOKEN)?;
+        save_state(&self.ctx, &OnlineState { enabled: false, needs_relogin: false, ..st })?;
+        Ok(json!({ "ok": true }))
     }
 
     /// 手动触发一次上传
@@ -376,56 +512,67 @@ impl Service {
         upload_current(&self.ctx, &self.sync, false, None)
     }
 
-    /// 恢复密钥：换电脑绑定时要用。平时界面上也能回看（它只在注册响应里
-    /// 「免费」出现一次，之后就得从这里取）
-    pub fn online_recovery_key(&self) -> Result<Value> {
-        let st = self.require_enabled()?;
-        Ok(json!({
-            "account_id": st.account_id,
-            "recovery_key": recovery_key(&self.ctx)?,
-            "server": server_base(&st),
-        }))
-    }
-
-    /// 用新密码重加密当前数据并上传，?prune=1 让服务器清掉旧密码加密的历史版本
+    /// 用新密码重加密当前数据并上传，?prune=1 让服务器清掉旧密码加密的历史版本；
+    /// 然后换登录凭证（新盐 + 新 auth_key），其它设备的会话全部吊销
     pub fn online_change_password(&self, new_password: &str) -> Result<Value> {
         check_password(new_password)?;
-        self.require_enabled()?;
-        // 先用新密码把 blob 加密传上去，都成功了才把新密码存进凭据库
+        self.require_logged_in()?;
+        // 先用新密码把 blob 加密传上去，都成功了才换凭证、存新密码
         let out = upload_current(&self.ctx, &self.sync, true, Some(new_password.trim()))?;
+        let salt = random_salt();
+        let body = serde_json::to_vec(&json!({
+            "salt": salt,
+            "kdf_iters": AUTH_ROUNDS,
+            "auth_key": derive_auth_key(new_password, &salt, AUTH_ROUNDS),
+        }))?;
+        let auth = auth_header(&self.ctx)?;
+        let base = server_base(&load_state(&self.ctx)?);
+        httpc::request(
+            "POST",
+            &format!("{base}/v1/passwd"),
+            &[("Authorization", &auth), ("Content-Type", "application/json")],
+            Some(&body),
+            OP_TIMEOUT,
+        )?
+        .error_for_status()?;
         self.ctx.secrets.set(KEY_PASSWORD, new_password.trim())?;
         Ok(out)
     }
 
     /// 下载服务器上的最新备份恢复到本机。密码缺省用凭据库里存的
     pub fn online_restore(&self, password: Option<&str>) -> Result<super::backup::RestoreReport> {
-        let st = self.require_enabled()?;
-        let auth = auth_header(&self.ctx, &st)?;
+        let st = self.require_logged_in()?;
+        let auth = auth_header(&self.ctx)?;
         let base = server_base(&st);
-        let resp = httpc::request("GET", &format!("{base}/v1/backup"), &[("Authorization", &auth)], None, OP_TIMEOUT)?
-            .error_for_status()?;
+        let resp = httpc::request("GET", &format!("{base}/v1/backup"), &[("Authorization", &auth)], None, OP_TIMEOUT)?;
+        if resp.status == 401 {
+            return Err(mark_needs_relogin(&self.ctx));
+        }
         let pw = password
             .map(str::to_string)
             .or_else(|| self.ctx.secrets.get(KEY_PASSWORD).ok().flatten())
             .filter(|p| !p.is_empty())
-            .ok_or_else(|| Error::config("请输入备份密码"))?;
-        let data: BackupData = serde_json::from_slice(&decrypt_backup(&resp.body, &pw)?)?;
+            .ok_or_else(|| Error::config("请输入云端密码"))?;
+        let data: BackupData = serde_json::from_slice(&decrypt_backup(&resp.error_for_status()?.body, &pw)?)?;
         self.restore_from_cloud(data)
     }
 
-    /// 解绑。wipe_server=true 时先清掉服务器上的全部数据，成功才清本地——
+    /// 删除云端账号。delete_cloud=true 时连服务器上的账号和数据一起删，成功才清本地——
     /// 服务器够不着时不允许静默丢掉远端
-    pub fn online_unlink(&self, wipe_server: bool) -> Result<Value> {
+    pub fn online_unlink(&self, delete_cloud: bool) -> Result<Value> {
         let st = load_state(&self.ctx)?;
-        if wipe_server && st.enabled && !st.account_id.is_empty() {
-            let auth = auth_header(&self.ctx, &st)?;
+        if delete_cloud && st.enabled && !st.user_id.is_empty() {
+            let auth = auth_header(&self.ctx)?;
             let base = server_base(&st);
-            httpc::request("DELETE", &format!("{base}/v1/account"), &[("Authorization", &auth)], None, OP_TIMEOUT)?
-                .error_for_status()?;
+            let resp = httpc::request("DELETE", &format!("{base}/v1/account"), &[("Authorization", &auth)], None, OP_TIMEOUT)?;
+            if resp.status == 401 {
+                return Err(mark_needs_relogin(&self.ctx));
+            }
+            resp.error_for_status()?;
         }
-        self.ctx.secrets.delete(KEY_RECOVERY)?;
+        self.ctx.secrets.delete(KEY_TOKEN)?;
         self.ctx.secrets.delete(KEY_PASSWORD)?;
-        // 保留 server：解绑后想重新登录，还知道回哪个服务器
+        // 保留 server：之后想用别的账号，还知道回哪个服务器
         save_state(&self.ctx, &OnlineState { server: st.server.clone(), ..Default::default() })?;
         Ok(json!({ "ok": true }))
     }
@@ -464,25 +611,35 @@ mod tests {
         (service, tmp)
     }
 
-    /// 内存假备份服务器：实现 register/me/upload/download/delete/health，
-    /// 鉴权就是字符串比对，够验证客户端逻辑
+    /// 内存假备份服务器：实现注册/登录（参数+登录）/登出/改密码/me/上传/下载/删除/health，
+    /// 鉴权就是令牌查表，凭证比对是明文字符串——够验证客户端逻辑，不追求真加密
     struct Fake {
         base: String,
         st: Arc<std::sync::Mutex<FakeState>>,
         stop: Arc<AtomicBool>,
     }
 
+    struct FakeUser {
+        username: String,
+        salt: String,
+        kdf_iters: u32,
+        auth_key: String,
+        versions: Vec<Vec<u8>>,
+        // 版本号单调递增（和真服务器一致，prune 清空也不回退）
+        next_version: i64,
+    }
+
     #[derive(Default)]
     struct FakeState {
         invite_required: bool,
         invites: Vec<String>,
-        id: Option<String>,
-        key: Option<String>,
-        versions: Vec<Vec<u8>>,
-        // 版本号单调递增（和真服务器一致，prune 清空也不回退）
-        next_version: i64,
+        user: Option<FakeUser>,
+        tokens: HashMap<String, String>, // token → username
+        // 置位后所有令牌鉴权都失败，模拟会话过期
+        auth_expired: bool,
         requests: Vec<String>,
         registered: usize,
+        idc: u32,
     }
 
     impl Fake {
@@ -494,13 +651,11 @@ mod tests {
             let st2 = Arc::clone(&st);
             let stop2 = Arc::clone(&stop);
             std::thread::spawn(move || {
-                let mut idc = 0u32;
                 while let Ok((stream, _)) = listener.accept() {
                     if stop2.load(Ordering::Relaxed) {
                         break;
                     }
-                    idc += 1;
-                    handle(stream, &mut st2.lock().unwrap(), idc);
+                    handle(stream, &mut st2.lock().unwrap());
                 }
             });
             Fake { base, st, stop }
@@ -522,7 +677,7 @@ mod tests {
     }
 
     /// 读一个请求，直接把响应写回去
-    fn handle(stream: std::net::TcpStream, st: &mut FakeState, idc: u32) {
+    fn handle(stream: std::net::TcpStream, st: &mut FakeState) {
         let mut reader = BufReader::new(stream);
         let mut line = String::new();
         if reader.read_line(&mut line).unwrap_or(0) == 0 {
@@ -567,21 +722,91 @@ mod tests {
         let mut binary: Option<Vec<u8>> = None;
         match (method.as_str(), path.as_str()) {
             ("POST", "/v1/register") => {
-                let invite: Option<String> = serde_json::from_slice::<Value>(&body)
-                    .ok()
-                    .and_then(|v| v.get("invite").and_then(Value::as_str).map(str::to_string))
-                    .filter(|s| !s.trim().is_empty());
-                if st.invite_required && invite.as_deref().map(|c| st.invites.contains(&c.to_string())) != Some(true) {
+                let p: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                let invite = p["invite"].as_str().unwrap_or("").trim().to_string();
+                let username = p["username"].as_str().unwrap_or("").trim().to_string();
+                if st.invite_required && (invite.is_empty() || !st.invites.contains(&invite)) {
                     code = 422;
                     payload = json!({ "kind": "config", "message": "邀请码不存在或已被使用" });
+                } else if username.is_empty()
+                    || st.user.as_ref().is_some_and(|u| u.username == username)
+                {
+                    code = 422;
+                    payload = json!({ "kind": "config", "message": "这个用户名已经被注册了" });
                 } else {
                     st.registered += 1;
-                    let id = format!("slot{idc:012}");
-                    let key = format!("recovery-key-{idc}");
-                    st.id = Some(id.clone());
-                    st.key = Some(key.clone());
+                    st.idc += 1;
+                    st.user = Some(FakeUser {
+                        username,
+                        salt: p["salt"].as_str().unwrap_or("").to_string(),
+                        kdf_iters: p["kdf_iters"].as_u64().unwrap_or(0) as u32,
+                        auth_key: p["auth_key"].as_str().unwrap_or("").to_string(),
+                        versions: Vec::new(),
+                        next_version: 0,
+                    });
+                    let token = format!("token-{}", st.idc);
+                    st.tokens.insert(token.clone(), st.user.as_ref().unwrap().username.clone());
                     code = 200;
-                    payload = json!({ "account_id": id, "recovery_key": key, "max_versions": 5 });
+                    payload = json!({ "token": token, "user_id": "user1", "username": st.user.as_ref().unwrap().username, "max_versions": 5 });
+                }
+            }
+            ("GET", "/v1/login/params") => {
+                let name = query.split('&').find_map(|p| p.strip_prefix("username=")).unwrap_or("").to_string();
+                match st.user.as_ref().filter(|u| u.username == name) {
+                    Some(u) => {
+                        code = 200;
+                        payload = json!({ "salt": u.salt, "kdf_iters": u.kdf_iters });
+                    }
+                    None => {
+                        code = 404;
+                        payload = json!({ "kind": "not_found", "message": "参数缺失" });
+                    }
+                }
+            }
+            ("POST", "/v1/login") => {
+                let p: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                let username = p["username"].as_str().unwrap_or("").trim().to_string();
+                let auth_key = p["auth_key"].as_str().unwrap_or("").to_string();
+                match st.user.as_ref().filter(|u| u.username == username && u.auth_key == auth_key) {
+                    Some(u) => {
+                        st.idc += 1;
+                        let token = format!("token-{}", st.idc);
+                        st.tokens.insert(token.clone(), u.username.clone());
+                        code = 200;
+                        payload = json!({ "token": token, "user_id": "user1", "username": u.username, "max_versions": 5 });
+                    }
+                    None => {
+                        code = 401;
+                        payload = json!({ "kind": "auth", "message": "用户名或密码不对" });
+                    }
+                }
+            }
+            ("POST", "/v1/logout") => {
+                let token = auth.strip_prefix("Bearer ").unwrap_or("");
+                st.tokens.remove(token);
+                code = 200;
+                payload = json!({ "ok": true });
+            }
+            ("POST", "/v1/passwd") => {
+                let token = auth.strip_prefix("Bearer ").unwrap_or("");
+                let name = st.tokens.get(token).cloned();
+                let valid = name.is_some() && !st.auth_expired;
+                match (valid, st.user.as_mut()) {
+                    (true, Some(u)) => {
+                        let p: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                        u.salt = p["salt"].as_str().unwrap_or("").to_string();
+                        u.kdf_iters = p["kdf_iters"].as_u64().unwrap_or(0) as u32;
+                        u.auth_key = p["auth_key"].as_str().unwrap_or("").to_string();
+                        // 和真服务器一致：换凭证后吊销其它会话，只留当前这个
+                        let cur = token.to_string();
+                        st.tokens.retain(|k, _| *k == cur);
+                        code = 200;
+                        payload = json!({ "ok": true });
+                    }
+                    _ => {
+                        code = 401;
+                        payload = json!({ "kind": "auth", "message": "鉴权失败" });
+                    }
                 }
             }
             ("GET", "/v1/me") => {
@@ -589,9 +814,10 @@ mod tests {
                     code = 401;
                     payload = json!({ "kind": "auth", "message": "鉴权失败" });
                 } else {
-                    let bytes: i64 = st.versions.iter().map(|v| v.len() as i64).sum();
+                    let u = st.user.as_ref().unwrap();
+                    let bytes: i64 = u.versions.iter().map(|v| v.len() as i64).sum();
                     code = 200;
-                    payload = json!({ "account_id": st.id, "versions": st.versions.len(), "latest_version": st.next_version, "used_bytes": bytes, "last_upload_at": 1, "uploads": st.versions.len(), "created_at": 0, "max_versions": 5, "max_blob_bytes": 2097152 });
+                    payload = json!({ "account_id": "user1", "username": u.username, "versions": u.versions.len(), "latest_version": u.next_version, "used_bytes": bytes, "last_upload_at": 1, "uploads": u.versions.len(), "created_at": 0, "max_versions": 5, "max_blob_bytes": 2097152 });
                 }
             }
             ("PUT", "/v1/backup") => {
@@ -602,7 +828,8 @@ mod tests {
                     code = 422;
                     payload = json!({ "kind": "config", "message": "这不是 MailHub 的备份文件" });
                 } else {
-                    let latest = st.next_version;
+                    let u = st.user.as_mut().unwrap();
+                    let latest = u.next_version;
                     // 和真服务器一样执行基线校验：基线落后就 409
                     let stale = query
                         .split('&')
@@ -614,12 +841,12 @@ mod tests {
                         payload = json!({ "kind": "conflict", "message": "服务器上有更新的备份版本" });
                     } else {
                         if query.contains("prune=1") {
-                            st.versions.clear();
+                            u.versions.clear();
                         }
-                        st.next_version += 1;
-                        st.versions.push(body.clone());
+                        u.next_version += 1;
+                        u.versions.push(body.clone());
                         code = 200;
-                        payload = json!({ "version": st.next_version, "size": body.len(), "max_versions": 5 });
+                        payload = json!({ "version": u.next_version, "size": body.len(), "max_versions": 5 });
                     }
                 }
             }
@@ -627,7 +854,7 @@ mod tests {
                 if !auth_ok(st, &auth) {
                     code = 401;
                     payload = json!({ "kind": "auth", "message": "鉴权失败" });
-                } else if let Some(v) = st.versions.last() {
+                } else if let Some(v) = st.user.as_ref().and_then(|u| u.versions.last()) {
                     code = 200;
                     binary = Some(v.clone());
                 } else {
@@ -640,9 +867,8 @@ mod tests {
                     code = 401;
                     payload = json!({ "kind": "auth", "message": "鉴权失败" });
                 } else {
-                    st.versions.clear();
-                    st.id = None;
-                    st.key = None;
+                    st.user = None;
+                    st.tokens.clear();
                     code = 200;
                     payload = json!({ "ok": true });
                 }
@@ -657,7 +883,7 @@ mod tests {
             }
         }
         let out = match binary {
-            Some(data) => format!("HTTP/1.1 {code} T\r\nConnection: close\r\nContent-Type: application/octet-stream\r\nx-backup-version: {}\r\nContent-Length: {}\r\n\r\n", st.versions.len(), data.len()).into_bytes().into_iter().chain(data).collect::<Vec<u8>>(),
+            Some(data) => format!("HTTP/1.1 {code} T\r\nConnection: close\r\nContent-Type: application/octet-stream\r\nx-backup-version: {}\r\nContent-Length: {}\r\n\r\n", st.user.as_ref().map_or(0, |u| u.versions.len()), data.len()).into_bytes().into_iter().chain(data).collect::<Vec<u8>>(),
             None => {
                 let text = payload.to_string();
                 format!("HTTP/1.1 {code} T\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{text}", text.len()).into_bytes()
@@ -668,9 +894,13 @@ mod tests {
     }
 
     fn auth_ok(st: &FakeState, auth: &str) -> bool {
-        match (&st.id, &st.key) {
-            (Some(id), Some(key)) => auth == format!("Bearer {id}:{key}"),
-            _ => false,
+        if st.auth_expired {
+            return false;
+        }
+        let token = auth.strip_prefix("Bearer ").unwrap_or("");
+        match st.user.as_ref() {
+            Some(u) => st.tokens.get(token).is_some_and(|name| *name == u.username),
+            None => false,
         }
     }
 
@@ -687,7 +917,7 @@ mod tests {
     }
 
     #[test]
-    fn register_upload_restore_roundtrip() {
+    fn register_login_upload_restore_roundtrip() {
         let (service, _tmp) = service();
         let fake = Fake::start(false);
         seed_server_url(&service, &fake.base);
@@ -700,19 +930,19 @@ mod tests {
             })
             .unwrap();
 
-        // 注册：返回恢复密钥，密钥和密码进凭据库，状态里 enabled=true
-        let out = service.online_register(None, "password123").unwrap();
-        assert!(out["recovery_key"].as_str().unwrap().starts_with("recovery-key-"));
-        assert_eq!(service.ctx.secrets.get(KEY_RECOVERY).unwrap().unwrap(), out["recovery_key"]);
+        // 注册：令牌和密码进凭据库，状态里 enabled + 用户名齐全
+        let out = service.online_register("alice", "password123", None).unwrap();
+        assert_eq!(out["username"], json!("alice"));
+        assert!(service.ctx.secrets.get(KEY_TOKEN).unwrap().unwrap().starts_with("token-"));
         assert!(service.ctx.secrets.get(KEY_PASSWORD).unwrap().unwrap() == "password123");
         let st = load_state(&service.ctx).unwrap();
-        assert!(st.enabled && !st.account_id.is_empty());
+        assert!(st.enabled && st.username == "alice" && !st.user_id.is_empty());
         assert_eq!(st.server, fake.base);
         // 注册后立刻传了第一份
         assert_eq!(out["upload"]["version"], json!(1));
-        assert_eq!(fake.state().versions.len(), 1);
+        assert_eq!(fake.state().user.as_ref().unwrap().versions.len(), 1);
         // 服务器收到的是密文 + 正确的鉴权头
-        assert_eq!(fake.state().versions[0][..10], b"MAILHUBBK1"[..]);
+        assert_eq!(fake.state().user.as_ref().unwrap().versions[0][..10], b"MAILHUBBK1"[..]);
         let reqs = fake.state().requests.clone();
         assert!(reqs.iter().any(|r| r.starts_with("PUT /v1/backup?")));
 
@@ -727,75 +957,58 @@ mod tests {
         assert_eq!(report.contacts_new, 0);
         assert_eq!(service.ctx.store.list_accounts().unwrap().len(), 1);
 
-        // 改密码：走 prune，服务器只剩新密码加密的版本（版本号仍单调递增）
+        // 改密码：走 prune，服务器只剩新密码加密的版本；旧密码既恢复不了也登录不了
         let v3 = service.online_change_password("newpass99").unwrap();
         assert_eq!(v3["version"], json!(3));
-        assert_eq!(fake.state().versions.len(), 1);
+        assert_eq!(fake.state().user.as_ref().unwrap().versions.len(), 1);
         service.online_restore(Some("newpass99")).unwrap();
         assert!(service.online_restore(Some("password123")).is_err());
+        let wrong = service.online_login("alice", "password123");
+        assert!(wrong.is_err());
+        // 改密码后用新密码登录（重新登录路径）
+        service.online_login("alice", "newpass99").unwrap();
+        let st = load_state(&service.ctx).unwrap();
+        // 同一账号重新登录：同步进度保留
+        assert_eq!(st.last_version, 3);
 
-        // 状态：enabled + 有密码
+        // 状态：enabled + logged_in + 服务器可达
         let status = service.online_status(true).unwrap();
         assert_eq!(status["enabled"], json!(true));
+        assert_eq!(status["logged_in"], json!(true));
         assert_eq!(status["reachable"], json!(true));
-        assert_eq!(status["has_password"], json!(true));
+        assert_eq!(status["username"], json!("alice"));
 
-        // 解绑并清空服务器：本地状态归零，服务器上啥也不剩
-        service.online_unlink(true).unwrap();
+        // 登出：令牌吊销，之后上传要重新登录；云端账号和数据不动
+        service.online_logout().unwrap();
+        assert!(service.ctx.secrets.get(KEY_TOKEN).unwrap().is_none());
         let st = load_state(&service.ctx).unwrap();
-        assert!(!st.enabled);
-        assert!(service.ctx.secrets.get(KEY_RECOVERY).unwrap().is_none());
-        assert!(service.ctx.secrets.get(KEY_PASSWORD).unwrap().is_none());
-        assert!(fake.state().versions.is_empty() && fake.state().id.is_none());
+        assert!(!st.enabled && st.username == "alice");
+        assert!(service.online_upload().is_err());
+        assert_eq!(fake.state().user.as_ref().unwrap().versions.len(), 1);
     }
 
     #[test]
-    fn register_requires_password_and_invite_when_server_asks() {
+    fn register_and_login_validation() {
         let (service, _tmp) = service();
         let fake = Fake::start(true);
         seed_server_url(&service, &fake.base);
-        assert!(service.online_register(None, "pw").is_err()); // 密码太短
-        assert!(service.online_register(None, "password123").is_err()); // 没带邀请码
+        // 用户名/密码先在本地就拦下，不打服务器
+        assert!(service.online_register("a", "password123", None).is_err()); // 用户名太短
+        assert!(service.online_register("有中文", "password123", None).is_err()); // 非法字符
+        assert!(service.online_register("alice", "pw", None).is_err()); // 密码太短
+        assert!(service.online_register("alice", "password123", None).is_err()); // 没带邀请码
         fake.state().invites.push("WELCOME".into());
-        let out = service.online_register(Some("WELCOME"), "password123").unwrap();
-        assert!(out["recovery_key"].as_str().unwrap().starts_with("recovery-key-"));
+        service.online_register("alice", "password123", Some("WELCOME")).unwrap();
+        // 同名再注册被拒
+        assert!(service.online_register("alice", "password123", Some("WELCOME")).is_err());
+
+        // 登录：密码错 → 401；用户名不存在 → 参数就取不到
+        assert!(service.online_login("alice", "wrong-pass").is_err());
+        assert!(service.online_login("nobody", "password123").is_err());
+        assert!(service.online_login("alice", "password123").is_ok());
     }
 
-    #[test]
-    fn bind_validates_key_and_password() {
-        let (service, _tmp) = service();
-        let fake = Fake::start(false);
-        seed_server_url(&service, &fake.base);
-        add_contact(&service, "y@qq.com", "小杨");
-        let reg = service.online_register(None, "password123").unwrap();
-        let id = reg["account_id"].as_str().unwrap().to_string();
-        let key = reg["recovery_key"].as_str().unwrap().to_string();
-        // 只解绑本地（服务器上的数据还在，等同换电脑的起点）
-        service.online_unlink(false).unwrap();
-
-        // 恢复密钥不对 → 鉴权失败
-        assert!(service.online_bind(&id, "wrong-key", "password123").is_err());
-        // 密钥对但密码解不开服务器上的备份 → 拒绝存入
-        assert!(service.online_bind(&id, &key, "wrong-password").is_err());
-        // 三件套都对 → 绑定成功，之后能用存好的密码恢复
-        let me = service.online_bind(&id, &key, "password123").unwrap();
-        assert_eq!(me["versions"], json!(1));
-        let report = service.online_restore(None).unwrap();
-        assert_eq!(report.contacts_kept, 1);
-        let st = load_state(&service.ctx).unwrap();
-        assert!(st.enabled && st.account_id == id);
-    }
-
-    #[test]
-    fn operations_require_enabled_state() {
-        let (service, _tmp) = service();
-        assert!(service.online_upload().is_err());
-        assert!(service.online_restore(Some("whatever1")).is_err());
-        let status = service.online_status(true).unwrap();
-        assert_eq!(status["enabled"], json!(false));
-    }
-
-    /// 两台电脑共用一个备份槽位：谁都不会用旧数据盖掉新数据，
+    /// 两台电脑登录同一账号：谁都不会用旧数据盖掉新数据，
     /// 各自上传时先把云端最新版合并进来，最终两边收敛到同一份内容
     #[test]
     fn two_devices_merge_instead_of_overwrite() {
@@ -807,13 +1020,11 @@ mod tests {
 
         // 电脑 A：联系人甲，注册后自动上传 v1
         add_contact(&a, "x-from-a@qq.com", "甲");
-        let reg = a.online_register(None, "password123").unwrap();
-        let id = reg["account_id"].as_str().unwrap().to_string();
-        let key = reg["recovery_key"].as_str().unwrap().to_string();
-        assert_eq!(fake.state().next_version, 1);
+        a.online_register("alice", "password123", None).unwrap();
+        assert_eq!(fake.state().user.as_ref().unwrap().next_version, 1);
 
-        // 电脑 B：绑定 A 的槽位（last_version=0，没消化过云端内容），只有联系人乙
-        b.online_bind(&id, &key, "password123").unwrap();
+        // 电脑 B：同一账号登录（last_version=0，没消化过云端内容），只有联系人乙
+        b.online_login("alice", "password123").unwrap();
         add_contact(&b, "y-from-b@qq.com", "乙");
         // B 上传：发现云端 v1 自己没见过 → 先合并（甲进 B 的本地库）→ 推出 v2 = 甲∪乙
         let v2 = b.online_upload().unwrap();
@@ -822,7 +1033,7 @@ mod tests {
         // 云端 v2 的密文里两个联系人都在
         {
             let st = fake.state();
-            let data: Value = serde_json::from_slice(&decrypt_backup(&st.versions[1], "password123").unwrap()).unwrap();
+            let data: Value = serde_json::from_slice(&decrypt_backup(&st.user.as_ref().unwrap().versions[1], "password123").unwrap()).unwrap();
             let emails: Vec<&str> = data["contacts"].as_array().unwrap().iter().map(|c| c["email"].as_str().unwrap()).collect();
             assert!(emails.contains(&"x-from-a@qq.com") && emails.contains(&"y-from-b@qq.com"));
         }
@@ -831,16 +1042,74 @@ mod tests {
         // 先把 v2 合并进 A（乙进 A 的本地库）→ 推出 v3，两边数据完全收敛
         a.online_upload().unwrap();
         assert!(a.ctx.store.contact_by_email("y-from-b@qq.com").unwrap().is_some());
-        assert_eq!(fake.state().next_version, 3);
+        assert_eq!(fake.state().user.as_ref().unwrap().next_version, 3);
         {
             let st = fake.state();
-            let data: Value = serde_json::from_slice(&decrypt_backup(&st.versions[2], "password123").unwrap()).unwrap();
+            let data: Value = serde_json::from_slice(&decrypt_backup(&st.user.as_ref().unwrap().versions[2], "password123").unwrap()).unwrap();
             let emails: Vec<&str> = data["contacts"].as_array().unwrap().iter().map(|c| c["email"].as_str().unwrap()).collect();
             assert!(emails.contains(&"x-from-a@qq.com") && emails.contains(&"y-from-b@qq.com"));
         }
         // B 也追平（把 v3 合并进本地），之后任意一端再传都不会再有新内容差异
         b.online_upload().unwrap();
         assert!(b.ctx.store.list_accounts().unwrap().len() == a.ctx.store.list_accounts().unwrap().len());
+    }
+
+    /// 会话失效：上传碰到 401 就置 needs_relogin，不再空转；重新登录后恢复
+    #[test]
+    fn session_expiry_sets_needs_relogin() {
+        let (service, _tmp) = service();
+        let fake = Fake::start(false);
+        seed_server_url(&service, &fake.base);
+        add_contact(&service, "x@qq.com", "小徐");
+        service.online_register("alice", "password123", None).unwrap();
+
+        fake.state().auth_expired = true;
+        let err = service.online_upload().unwrap_err().to_string();
+        assert!(err.contains("重新登录"), "错误要提示重新登录：{err}");
+        let st = load_state(&service.ctx).unwrap();
+        assert!(st.needs_relogin);
+
+        // 重新登录（同一账号）：needs_relogin 清掉，进度保留，上传恢复
+        service.online_login("alice", "password123").unwrap();
+        let st = load_state(&service.ctx).unwrap();
+        assert!(!st.needs_relogin);
+        assert_eq!(st.last_version, 1);
+        fake.state().auth_expired = false;
+        service.online_upload().unwrap();
+    }
+
+    /// 旧版「备份 ID + 恢复密钥」绑定：新协议下等价于未登录，旧秘密清掉、
+    /// 服务器地址保留
+    #[test]
+    fn legacy_binding_is_reset() {
+        let (service, _tmp) = service();
+        let old = json!({
+            "enabled": true,
+            "server": "https://backup.example.com",
+            "account_id": "slot0001",
+            "registered_at": 123456,
+            "last_version": 7,
+        });
+        service.ctx.store.set_kv(KV_STATE, &old.to_string()).unwrap();
+        service.ctx.secrets.set(LEGACY_KEY_RECOVERY, "rk-123").unwrap();
+        service.ctx.secrets.set(LEGACY_KEY_PASSWORD, "old-pass").unwrap();
+
+        let status = service.online_status(false).unwrap();
+        assert_eq!(status["enabled"], json!(false));
+        assert_eq!(status["server"], json!("https://backup.example.com"));
+        assert!(service.ctx.secrets.get(LEGACY_KEY_RECOVERY).unwrap().is_none());
+        assert!(service.ctx.secrets.get(LEGACY_KEY_PASSWORD).unwrap().is_none());
+        assert!(service.online_upload().is_err());
+    }
+
+    #[test]
+    fn operations_require_login() {
+        let (service, _tmp) = service();
+        assert!(service.online_upload().is_err());
+        assert!(service.online_restore(Some("whatever1")).is_err());
+        let status = service.online_status(true).unwrap();
+        assert_eq!(status["enabled"], json!(false));
+        assert_eq!(status["logged_in"], json!(false));
     }
 
     #[test]

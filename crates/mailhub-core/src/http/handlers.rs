@@ -44,24 +44,24 @@ pub struct Body {
     pub path: Option<String>,
     #[serde(default)]
     pub include_auto: bool,
-    /// 备份密码
+    /// 云端账号密码
     #[serde(default)]
     pub password: Option<String>,
     /// 更改存储目录时用户是否确认迁移历史数据
     #[serde(default)]
     pub migrate: Option<bool>,
-    /// 在线备份：邀请码（服务器开启邀请制时）
+    /// 云端账号：邀请码（服务器开启邀请制时）
     #[serde(default)]
     pub invite: Option<String>,
-    /// 在线备份：服务器上的恢复密钥（换电脑绑定时）
+    /// 云端账号：用户名
     #[serde(default)]
-    pub recovery_key: Option<String>,
-    /// 在线备份：新备份密码
+    pub username: Option<String>,
+    /// 云端账号：新密码
     #[serde(default)]
     pub new_password: Option<String>,
-    /// 在线备份：解绑时是否同时清空服务器上的数据
+    /// 删除云端账号时是否连服务器上的账号一起删
     #[serde(default)]
-    pub wipe_server: bool,
+    pub delete_cloud: bool,
 }
 
 fn required<'a>(q: &'a HashMap<String, String>, key: &str) -> Result<&'a str, Error> {
@@ -365,25 +365,24 @@ pub async fn online_status(State(s): State<Arc<Service>>, uri: Uri) -> Api<Value
 }
 
 pub async fn online_register(State(s): State<Arc<Service>>, Json(b): Json<Body>) -> Api<Value> {
-    let password = required_field(&b.password, "备份密码")?.to_string();
+    let username = required_field(&b.username, "用户名")?.to_string();
+    let password = required_field(&b.password, "密码")?.to_string();
     let invite = b.invite.clone();
-    ok(blocking(move || s.online_register(invite.as_deref(), &password)).await?)
+    ok(blocking(move || s.online_register(&username, &password, invite.as_deref())).await?)
 }
 
-pub async fn online_bind(State(s): State<Arc<Service>>, Json(b): Json<Body>) -> Api<Value> {
-    let account_id = required_field(&b.account_id, "备份 ID")?.to_string();
-    let recovery_key = required_field(&b.recovery_key, "恢复密钥")?.to_string();
-    let password = required_field(&b.password, "备份密码")?.to_string();
-    ok(blocking(move || s.online_bind(&account_id, &recovery_key, &password)).await?)
+pub async fn online_login(State(s): State<Arc<Service>>, Json(b): Json<Body>) -> Api<Value> {
+    let username = required_field(&b.username, "用户名")?.to_string();
+    let password = required_field(&b.password, "密码")?.to_string();
+    ok(blocking(move || s.online_login(&username, &password)).await?)
+}
+
+pub async fn online_logout(State(s): State<Arc<Service>>) -> Api<Value> {
+    ok(blocking(move || s.online_logout()).await?)
 }
 
 pub async fn online_upload(State(s): State<Arc<Service>>) -> Api<Value> {
     ok(blocking(move || s.online_upload()).await?)
-}
-
-/// 恢复密钥只在用户主动查看时给出（界面上的「查看恢复密钥」按钮）
-pub async fn online_recovery_key(State(s): State<Arc<Service>>) -> Api<Value> {
-    ok(s.online_recovery_key()?)
 }
 
 pub async fn online_restore(State(s): State<Arc<Service>>, Json(b): Json<Body>) -> Api<RestoreReport> {
@@ -397,7 +396,7 @@ pub async fn online_change_password(State(s): State<Arc<Service>>, Json(b): Json
 }
 
 pub async fn online_unlink(State(s): State<Arc<Service>>, Json(b): Json<Body>) -> Api<Value> {
-    ok(blocking(move || s.online_unlink(b.wipe_server)).await?)
+    ok(blocking(move || s.online_unlink(b.delete_cloud)).await?)
 }
 
 fn required_field<'a>(v: &'a Option<String>, name: &str) -> Result<&'a str, Error> {

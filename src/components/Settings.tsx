@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
-import { Archive, ArchiveRestore, CloudDownload, CloudOff, CloudUpload, FolderInput, FolderPlus, KeyRound, Pencil, Plus, Settings, ShieldCheck, Trash, TriangleAlert, Users } from "lucide-react";
+import { Archive, ArchiveRestore, CloudDownload, CloudOff, FolderInput, FolderPlus, KeyRound, LogIn, LogOut, Pencil, Plus, RefreshCw, Settings, ShieldCheck, Trash, Trash2, TriangleAlert, UserPlus, Users } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { AccountForm } from "./AccountForm";
@@ -142,7 +142,7 @@ function GeneralTab() {
 
       <BackupSection />
 
-      <OnlineBackupSection />
+      <CloudAccountSection />
 
       <div className="sticky bottom-0 flex justify-end gap-2 border-t border-line bg-surface py-3">
         <Button variant="primary" onClick={() => void save()}>
@@ -643,7 +643,7 @@ function McpTab() {
             ["mail_stats", "收发统计、活跃时段、来往最多的人"],
             ["mail_sync", "立即同步、查看同步状态"],
             ["mail_save_attachment", "把附件存到指定位置"],
-            ["mail_backup", "在线备份的状态、上传、恢复、解绑"],
+            ["mail_backup", "云端账号：注册登录、备份同步、恢复"],
           ].map(([name, desc]) => (
             <div key={name} className="flex gap-2">
               <code className="shrink-0 rounded bg-surface-2 px-1.5 py-px font-mono text-[0.857rem] text-accent-fg">{name}</code>
@@ -656,13 +656,13 @@ function McpTab() {
   );
 }
 
-// ---------- 在线备份 ----------
+// ---------- 云端账号 ----------
 
-type OnlineDialog = "register" | "bind" | "password" | "unlink" | "restore" | "key" | null;
+type CloudDialog = "register" | "login" | "password" | "unlink" | "restore" | null;
 
-function OnlineBackupSection() {
+function CloudAccountSection() {
   const [status, setStatus] = useState<OnlineStatus | null>(null);
-  const [dialog, setDialog] = useState<OnlineDialog>(null);
+  const [dialog, setDialog] = useState<CloudDialog>(null);
   const [busy, setBusy] = useState(false);
   const pushToast = useUi((s) => s.pushToast);
   const qc = useQueryClient();
@@ -701,33 +701,54 @@ function OnlineBackupSection() {
     }
   };
 
+  const logout = async () => {
+    setBusy(true);
+    try {
+      await api.onlineLogout();
+      pushToast({ kind: "info", text: "已退出云端账号，本机不再自动同步" });
+      await refresh();
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!status) {
     return (
-      <Section title="在线备份">
-        <div className="text-[0.929rem] text-fg-3">正在读取备份状态…</div>
+      <Section title="云端账号">
+        <div className="text-[0.929rem] text-fg-3">正在读取账号状态…</div>
       </Section>
     );
   }
 
   if (!status.enabled) {
     return (
-      <Section title="在线备份">
+      <Section title="云端账号">
         <div className="text-xs leading-relaxed text-fg-3">
-          把账号、授权码、通讯录和偏好加密后存到你自己的服务器上，换电脑时凭三样东西找回来：备份 ID、恢复密钥、备份密码。
-          服务器只存密文，连密码都不知道。
+          注册一个云端账号，邮箱账号、授权码、通讯录和偏好会自动加密同步到备份服务器；换电脑用同一个账号登录就能找回来。
+          密码不出本机，服务器只存密文。
         </div>
+        {status.needs_relogin && (
+          <div className="flex items-start gap-2 rounded border border-warning/40 bg-warning/5 px-3 py-2 text-[0.929rem]">
+            <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+            <span>
+              账号 <b>{status.username}</b> 的登录已过期，本机暂停同步。用原来的用户名和密码重新登录即可接着用。
+            </span>
+          </div>
+        )}
         <div className="flex gap-2 pt-1">
           <Button variant="primary" onClick={() => setDialog("register")}>
-            <CloudUpload className="h-4 w-4" />
-            开启在线备份
+            <UserPlus className="h-4 w-4" />
+            注册账号
           </Button>
-          <Button onClick={() => setDialog("bind")}>
-            <KeyRound className="h-4 w-4" />
-            恢复密钥登录
+          <Button onClick={() => setDialog("login")}>
+            <LogIn className="h-4 w-4" />
+            登录
           </Button>
         </div>
         {dialog === "register" && (
-          <OnlineRegisterModal
+          <CloudRegisterModal
             inviteRequired={status.invite_required === true}
             onClose={() => setDialog(null)}
             onDone={() => {
@@ -736,8 +757,9 @@ function OnlineBackupSection() {
             }}
           />
         )}
-        {dialog === "bind" && (
-          <OnlineBindModal
+        {dialog === "login" && (
+          <CloudLoginModal
+            defaultUsername={status.username}
             onClose={() => setDialog(null)}
             onDone={() => {
               setDialog(null);
@@ -751,7 +773,7 @@ function OnlineBackupSection() {
 
   const fail = status.fail_count > 0 && status.last_error;
   return (
-    <Section title="在线备份">
+    <Section title="云端账号">
       <div className="space-y-2 rounded-lg border border-line bg-surface p-3 text-[0.929rem]">
         <div className="flex items-center gap-2">
           {status.reachable === true ? (
@@ -761,17 +783,15 @@ function OnlineBackupSection() {
           ) : (
             <CloudOff className="h-4 w-4 text-fg-3" />
           )}
-          <span className="select-text truncate font-medium" title={status.server}>
+          <span className="font-medium">{status.username}</span>
+          <span className="select-text min-w-0 flex-1 truncate text-fg-3" title={status.server}>
             {status.server}
           </span>
-          <span className={cn("text-xs", status.reachable === true ? "text-success" : status.reachable === false ? "text-danger" : "text-fg-3")}>
+          <span className={cn("shrink-0 text-xs", status.reachable === true ? "text-success" : status.reachable === false ? "text-danger" : "text-fg-3")}>
             {status.reachable === true ? "服务器正常" : status.reachable === false ? "服务器连不上" : "未探测"}
           </span>
         </div>
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-fg-2">
-          <span>
-            备份 ID <code className="select-text rounded bg-surface-2 px-1.5 py-px font-mono text-[0.857rem]">{status.account_id}</code>
-          </span>
           <span>上次上传 {status.last_upload_at > 0 ? fmtRelative(status.last_upload_at) : "还没有"}</span>
           {status.last_version > 0 && (
             <span>
@@ -779,7 +799,7 @@ function OnlineBackupSection() {
             </span>
           )}
         </div>
-        <div className="text-xs text-fg-3">账号、通讯录、偏好有变化时会自动上传（最多保留 {status.server_info?.version ? "5" : "5"} 个版本）</div>
+        <div className="text-xs text-fg-3">账号、通讯录、偏好有变化时自动上传；换电脑登录同一账号，改动会先合并再上传，不会互相覆盖</div>
         {fail && (
           <div className="flex items-start gap-2 rounded border border-danger/40 bg-danger/5 px-3 py-2 text-[0.929rem] text-danger">
             <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
@@ -790,12 +810,8 @@ function OnlineBackupSection() {
         )}
         <div className="flex flex-wrap gap-1.5 pt-1">
           <Button size="sm" disabled={busy} onClick={() => void uploadNow()}>
-            <CloudUpload className="h-3.5 w-3.5" />
+            <RefreshCw className="h-3.5 w-3.5" />
             立即上传
-          </Button>
-          <Button size="sm" onClick={() => setDialog("key")}>
-            <KeyRound className="h-3.5 w-3.5" />
-            查看恢复密钥
           </Button>
           <Button size="sm" onClick={() => setDialog("restore")}>
             <CloudDownload className="h-3.5 w-3.5" />
@@ -803,13 +819,19 @@ function OnlineBackupSection() {
           </Button>
           <Button size="sm" onClick={() => setDialog("password")}>改密码</Button>
           <span className="flex-1" />
-          <Button size="sm" variant="danger" onClick={() => setDialog("unlink")}>解绑</Button>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void logout()}>
+            <LogOut className="h-3.5 w-3.5" />
+            退出登录
+          </Button>
+          <Button size="sm" variant="danger" onClick={() => setDialog("unlink")}>
+            <Trash2 className="h-3.5 w-3.5" />
+            删除账号
+          </Button>
         </div>
       </div>
 
-      {dialog === "key" && <OnlineKeyModal onClose={() => setDialog(null)} />}
       {dialog === "restore" && (
-        <OnlineRestoreModal
+        <CloudRestoreModal
           onClose={() => setDialog(null)}
           onDone={() => {
             setDialog(null);
@@ -820,7 +842,7 @@ function OnlineBackupSection() {
         />
       )}
       {dialog === "password" && (
-        <OnlinePasswordModal
+        <CloudPasswordModal
           onClose={() => setDialog(null)}
           onDone={() => {
             setDialog(null);
@@ -829,7 +851,7 @@ function OnlineBackupSection() {
         />
       )}
       {dialog === "unlink" && (
-        <OnlineUnlinkModal
+        <CloudUnlinkModal
           onClose={() => setDialog(null)}
           onDone={() => {
             setDialog(null);
@@ -841,8 +863,9 @@ function OnlineBackupSection() {
   );
 }
 
-/** 开启：设密码 → 注册 → 展示恢复密钥（只出现这一次） */
-function OnlineRegisterModal({ inviteRequired, onClose, onDone }: { inviteRequired: boolean; onClose: () => void; onDone: () => void }) {
+/** 注册：用户名 + 密码（加密用），成功后自动传第一份备份 */
+function CloudRegisterModal({ inviteRequired, onClose, onDone }: { inviteRequired: boolean; onClose: () => void; onDone: () => void }) {
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [repeat, setRepeat] = useState("");
   const [invite, setInvite] = useState("");
@@ -851,8 +874,13 @@ function OnlineRegisterModal({ inviteRequired, onClose, onDone }: { inviteRequir
   const pushToast = useUi((s) => s.pushToast);
 
   const submit = async () => {
+    const name = username.trim();
+    if (name.length < 2) {
+      pushToast({ kind: "warning", text: "用户名至少 2 位（字母、数字和 . _ - @）" });
+      return;
+    }
     if (password.length < 6) {
-      pushToast({ kind: "warning", text: "备份密码至少 6 位" });
+      pushToast({ kind: "warning", text: "密码至少 6 位，它保护着你的授权码" });
       return;
     }
     if (password !== repeat) {
@@ -861,7 +889,7 @@ function OnlineRegisterModal({ inviteRequired, onClose, onDone }: { inviteRequir
     }
     setBusy(true);
     try {
-      const r = await api.onlineRegister(password, invite || undefined);
+      const r = await api.onlineRegister(name, password, invite || undefined);
       setResult(r);
     } catch (e) {
       toastError(e);
@@ -872,24 +900,22 @@ function OnlineRegisterModal({ inviteRequired, onClose, onDone }: { inviteRequir
 
   if (result) {
     return (
-      <Modal open onClose={onDone} title="开启成功" width="max-w-md">
+      <Modal open onClose={onDone} title="注册成功" width="max-w-md">
         <div className="space-y-4">
-          <div className="rounded-lg border border-warning/50 bg-warning/5 p-3 text-[0.929rem] leading-relaxed">
-            <div className="flex items-center gap-2 font-medium">
-              <TriangleAlert className="h-4 w-4" />
-              现在就保存恢复密钥，关闭后只能在这里再看
-            </div>
-            <div className="mt-1 text-fg-2">换电脑时要用「备份 ID + 恢复密钥 + 备份密码」三样才能找回备份。建议抄到密码管理器或纸上。</div>
+          <div className="text-[0.929rem] leading-relaxed text-fg-2">
+            云端账号 <b>{result.username}</b> 已创建，第一份备份
+            {result.upload?.version ? (
+              <span>已上传（v{result.upload.version}），</span>
+            ) : (
+              <span className="text-danger">暂时没传上去：{result.upload?.error}（稍后会自动重试）。</span>
+            )}
+            以后换电脑，用这个用户名和密码登录就能同步回来。
           </div>
-          <CopyBox label="备份 ID" text={result.account_id} />
-          <CopyBox label="恢复密钥" text={result.recovery_key} />
-          {result.upload?.error && (
-            <div className="text-[0.929rem] text-danger">首份备份上传失败：{result.upload.error}（稍后会自动重试）</div>
-          )}
+          <div className="text-xs leading-relaxed text-fg-3">密码请记牢：它加密着云端备份，忘了就解不开了。</div>
         </div>
         <div className="mt-4 flex justify-end">
           <Button variant="primary" onClick={onDone}>
-            我已保存
+            完成
           </Button>
         </div>
       </Modal>
@@ -900,23 +926,26 @@ function OnlineRegisterModal({ inviteRequired, onClose, onDone }: { inviteRequir
     <Modal
       open
       onClose={onClose}
-      title="开启在线备份"
+      title="注册云端账号"
       width="max-w-md"
       footer={
         <>
           <Button onClick={onClose}>取消</Button>
           <Button variant="primary" disabled={busy} onClick={() => void submit()}>
-            {busy ? "注册中…" : "开启"}
+            {busy ? "注册中…" : "注册并开始备份"}
           </Button>
         </>
       }
     >
       <div className="space-y-4">
         <div className="text-[0.929rem] leading-relaxed text-fg-2">
-          备份密码用来加密内容，服务器只存密文，不参与传输。忘了它就解不开备份，务必记住。
+          用户名在服务器上唯一；密码用来加密内容，只存在本机，服务器也看不到。两样都请记牢。
         </div>
-        <Field label="备份密码">
-          <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus />
+        <Field label="用户名" hint="2-32 位，字母、数字和 . _ - @">
+          <Input value={username} onChange={(e) => setUsername(e.target.value)} autoFocus placeholder="比如 fuly-backup" />
+        </Field>
+        <Field label="密码">
+          <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
         <Field label="再输一遍">
           <Input type="password" value={repeat} onChange={(e) => setRepeat(e.target.value)} />
@@ -931,26 +960,26 @@ function OnlineRegisterModal({ inviteRequired, onClose, onDone }: { inviteRequir
   );
 }
 
-/** 换电脑：三件套绑定，成功后问一句要不要直接恢复 */
-function OnlineBindModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const [accountId, setAccountId] = useState("");
-  const [recoveryKey, setRecoveryKey] = useState("");
+/** 登录已有账号（换电脑 / 会话过期）。成功后问一句要不要立刻恢复 */
+function CloudLoginModal({ defaultUsername, onClose, onDone }: { defaultUsername: string; onClose: () => void; onDone: () => void }) {
+  const [username, setUsername] = useState(defaultUsername);
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const pushToast = useUi((s) => s.pushToast);
   const qc = useQueryClient();
 
   const submit = async () => {
-    if (!accountId.trim() || !recoveryKey.trim() || !password) {
-      pushToast({ kind: "warning", text: "三样都要填" });
+    if (!username.trim() || !password) {
+      pushToast({ kind: "warning", text: "用户名和密码都要填" });
       return;
     }
     setBusy(true);
     try {
-      await api.onlineBind(accountId.trim(), recoveryKey.trim(), password);
+      await api.onlineLogin(username.trim(), password);
       onDone();
-      const yes = await ask("绑定成功。要现在把服务器上的备份恢复到这台电脑吗？", {
-        title: "恢复云端备份",
+      pushToast({ kind: "success", text: `已登录 ${username.trim()}，之后改动自动同步` });
+      const yes = await ask("要现在把服务器上的备份恢复到这台电脑吗？两边的数据会合并，不会互相覆盖。", {
+        title: "同步云端数据",
         okLabel: "恢复",
         cancelLabel: "先不用",
       });
@@ -971,26 +1000,23 @@ function OnlineBindModal({ onClose, onDone }: { onClose: () => void; onDone: () 
     <Modal
       open
       onClose={onClose}
-      title="恢复密钥登录"
+      title="登录云端账号"
       width="max-w-md"
       footer={
         <>
           <Button onClick={onClose}>取消</Button>
           <Button variant="primary" disabled={busy} onClick={() => void submit()}>
-            {busy ? "验证中…" : "绑定"}
+            {busy ? "登录中…" : "登录"}
           </Button>
         </>
       }
     >
       <div className="space-y-4">
-        <div className="text-[0.929rem] leading-relaxed text-fg-2">在原来那台电脑的设置页里能找到这三样。绑定后本机也会自动备份到同一个位置。</div>
-        <Field label="备份 ID">
-          <Input value={accountId} onChange={(e) => setAccountId(e.target.value)} autoFocus placeholder="12 位" />
+        <div className="text-[0.929rem] leading-relaxed text-fg-2">登录原来注册时用的用户名和密码，本机就会接入同一份云端备份。</div>
+        <Field label="用户名">
+          <Input value={username} onChange={(e) => setUsername(e.target.value)} autoFocus />
         </Field>
-        <Field label="恢复密钥">
-          <Input value={recoveryKey} onChange={(e) => setRecoveryKey(e.target.value)} />
-        </Field>
-        <Field label="备份密码">
+        <Field label="密码">
           <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
       </div>
@@ -998,31 +1024,7 @@ function OnlineBindModal({ onClose, onDone }: { onClose: () => void; onDone: () 
   );
 }
 
-function OnlineKeyModal({ onClose }: { onClose: () => void }) {
-  const [info, setInfo] = useState<{ account_id: string; recovery_key: string; server: string } | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  useEffect(() => {
-    api.onlineRecoveryKey().then(setInfo).catch((e) => setErr(String(e instanceof Error ? e.message : e)));
-  }, []);
-
-  return (
-    <Modal open onClose={onClose} title="恢复密钥" width="max-w-md">
-      {err && <div className="text-[0.929rem] text-danger">{err}</div>}
-      {info && (
-        <div className="space-y-3">
-          <CopyBox label="备份 ID" text={info.account_id} />
-          <CopyBox label="恢复密钥" text={info.recovery_key} />
-          <div className="text-xs leading-relaxed text-fg-3">
-            换电脑时用「备份 ID + 恢复密钥 + 备份密码」绑定。恢复密钥丢了服务器还认你，但新设备登录不了；密码忘了则谁都解不开密文。
-          </div>
-        </div>
-      )}
-      {!info && !err && <div className="text-[0.929rem] text-fg-3">读取中…</div>}
-    </Modal>
-  );
-}
-
-function OnlineRestoreModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+function CloudRestoreModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const pushToast = useUi((s) => s.pushToast);
@@ -1065,7 +1067,7 @@ function OnlineRestoreModal({ onClose, onDone }: { onClose: () => void; onDone: 
         <div className="rounded-lg border border-warning/50 bg-warning/5 p-3 text-[0.929rem] leading-relaxed text-fg-2">
           服务器上的最新备份会恢复到本机：按邮箱对上现有账号并更新配置和授权码，通讯录按邮箱去重，偏好设置用云端覆盖。本机多余的账号和联系人不受影响。
         </div>
-        <Field label="备份密码" hint="留空 = 用本机已保存的密码">
+        <Field label="密码" hint="留空 = 用本机已保存的密码">
           <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus />
         </Field>
       </div>
@@ -1073,7 +1075,7 @@ function OnlineRestoreModal({ onClose, onDone }: { onClose: () => void; onDone: 
   );
 }
 
-function OnlinePasswordModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+function CloudPasswordModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const [password, setPassword] = useState("");
   const [repeat, setRepeat] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1081,7 +1083,7 @@ function OnlinePasswordModal({ onClose, onDone }: { onClose: () => void; onDone:
 
   const submit = async () => {
     if (password.length < 6) {
-      pushToast({ kind: "warning", text: "备份密码至少 6 位" });
+      pushToast({ kind: "warning", text: "密码至少 6 位" });
       return;
     }
     if (password !== repeat) {
@@ -1091,7 +1093,7 @@ function OnlinePasswordModal({ onClose, onDone }: { onClose: () => void; onDone:
     setBusy(true);
     try {
       await api.onlineChangePassword(password);
-      pushToast({ kind: "success", text: "备份密码已更改，服务器上的旧版本已清空" });
+      pushToast({ kind: "success", text: "密码已更改，服务器上的旧版本已清空；其它电脑要重新登录" });
       onDone();
     } catch (e) {
       toastError(e);
@@ -1104,7 +1106,7 @@ function OnlinePasswordModal({ onClose, onDone }: { onClose: () => void; onDone:
     <Modal
       open
       onClose={onClose}
-      title="更改备份密码"
+      title="更改密码"
       width="max-w-md"
       footer={
         <>
@@ -1117,9 +1119,9 @@ function OnlinePasswordModal({ onClose, onDone }: { onClose: () => void; onDone:
     >
       <div className="space-y-4">
         <div className="text-[0.929rem] leading-relaxed text-fg-2">
-          当前数据会用新密码重新加密上传；服务器上旧密码加密的历史版本会被清掉（它们用新密码解不开）。
+          当前数据会用新密码重新加密上传；服务器上旧密码加密的历史版本会被清掉（它们用新密码解不开）。其它登录过这个账号的电脑会退出，要用新密码重新登录。
         </div>
-        <Field label="新备份密码">
+        <Field label="新密码">
           <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus />
         </Field>
         <Field label="再输一遍">
@@ -1130,25 +1132,23 @@ function OnlinePasswordModal({ onClose, onDone }: { onClose: () => void; onDone:
   );
 }
 
-function OnlineUnlinkModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const [wipe, setWipe] = useState(false);
+/** 删除云端账号：服务器上的账号和全部备份一起删，本机退出登录 */
+function CloudUnlinkModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const pushToast = useUi((s) => s.pushToast);
 
   const submit = async () => {
-    if (wipe) {
-      const yes = await ask("确定清空服务器上的全部备份？这个操作无法撤销，之后只能靠本机数据重新开始。", {
-        title: "清空服务器备份",
-        kind: "warning",
-        okLabel: "清空并解绑",
-        cancelLabel: "取消",
-      });
-      if (!yes) return;
-    }
+    const yes = await ask("确定删除云端账号？服务器上的全部备份会被删掉，无法撤销。本机数据不受影响，之后可以重新注册。", {
+      title: "删除云端账号",
+      kind: "warning",
+      okLabel: "删除",
+      cancelLabel: "取消",
+    });
+    if (!yes) return;
     setBusy(true);
     try {
-      await api.onlineUnlink(wipe);
-      pushToast({ kind: "success", text: wipe ? "已解绑，服务器上的备份也清空了" : "已解绑本机，服务器数据保留" });
+      await api.onlineUnlink(true);
+      pushToast({ kind: "info", text: "云端账号已删除，本机已退出登录" });
       onDone();
     } catch (e) {
       toastError(e);
@@ -1161,26 +1161,22 @@ function OnlineUnlinkModal({ onClose, onDone }: { onClose: () => void; onDone: (
     <Modal
       open
       onClose={onClose}
-      title="解绑在线备份"
+      title="删除云端账号"
       width="max-w-md"
       footer={
         <>
           <Button onClick={onClose}>取消</Button>
           <Button variant="danger" disabled={busy} onClick={() => void submit()}>
-            {busy ? "处理中…" : "解绑"}
+            {busy ? "处理中…" : "删除账号"}
           </Button>
         </>
       }
     >
       <div className="space-y-4">
-        <div className="text-[0.929rem] leading-relaxed text-fg-2">解绑后本机不再自动备份。服务器上的数据默认保留，重新登录可再接管。</div>
-        <Toggle checked={wipe} onChange={setWipe} label="同时清空服务器上的备份数据" />
-        {wipe && (
-          <div className="flex items-start gap-2 rounded border border-danger/40 bg-danger/5 px-3 py-2 text-[0.929rem] text-danger">
-            <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>服务器上的密文会全部删除，无法撤销。</span>
-          </div>
-        )}
+        <div className="flex items-start gap-2 rounded border border-danger/40 bg-danger/5 px-3 py-2 text-[0.929rem] text-danger">
+          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>服务器上的密文会全部删除，无法撤销。只是想在这台电脑上停止同步的话，用「退出登录」就够了。</span>
+        </div>
       </div>
     </Modal>
   );
