@@ -117,7 +117,7 @@ pub struct ManageArgs {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ContactArgs {
-    /// list 列出（可按 search 过滤） | get 按 id 查 | add 新增（同名邮箱已存在则更新） | update 按 id 修改 | delete 按 id 删除 | promote 把自动收集的联系人转为正式联系人 | counts 数量 | import 从外部通讯录文件导入 | export 把本地通讯录合并进外部文件
+    /// list 列出（可按 search 过滤） | get 按 id 查 | add 新增（同名邮箱已存在则更新） | update 按 id 修改 | delete 按 id 删除 | promote 把自动收集的联系人转为正式联系人 | enable/disable 停用或启用（停用后写信联想不再带出） | counts 数量 | import 从外部通讯录文件导入 | export 把本地通讯录合并进外部文件
     pub action: String,
     /// 联系人 id
     #[serde(default)]
@@ -152,6 +152,9 @@ pub struct ContactArgs {
     /// import：直接给联系人列表 [{name, email, note}]，不从文件读
     #[serde(default)]
     pub contacts: Option<Vec<serde_json::Value>>,
+    /// enable / disable：true 启用、false 停用；enable 时不填默认 true，disable 时默认 false
+    #[serde(default)]
+    pub enabled: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]

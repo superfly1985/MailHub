@@ -206,6 +206,8 @@ pub fn contact(c: &Value) -> Value {
         // manual 手工添加 | import 导入 | auto 从邮件往来自动收集
         "source": c["source"],
         "hit_count": c["hit_count"],
+        // false = 已停用：写信联想不再带出
+        "enabled": c["enabled"],
     })
 }
 

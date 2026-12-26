@@ -299,6 +299,14 @@ impl MailTools {
                 self.hub.post("/contacts/promote", Some(&json!({ "id": id }))).await?;
                 Ok(fmt::to_text(&json!({ "ok": true, "promoted_id": id })))
             }
+            // 停用后写信联想不再带出这个人，但来往统计照常
+            "enable" | "disable" => {
+                let id = a.id.ok_or_else(|| invalid("enable/disable 需要 id"))?;
+                // enable 分支默认 true，disable 分支默认 false；显式传了 enabled 就听参数的
+                let enabled = a.enabled.unwrap_or(!a.action.eq_ignore_ascii_case("disable"));
+                self.hub.post("/contacts/enabled", Some(&json!({ "id": id, "enabled": enabled }))).await?;
+                Ok(fmt::to_text(&json!({ "ok": true, "contact_id": id, "enabled": enabled })))
+            }
             "counts" => Ok(fmt::to_text(&self.hub.get("/contacts/counts").await?)),
             "import" => {
                 // 直接给列表就按列表导入；否则从文件读
@@ -315,7 +323,7 @@ impl MailTools {
             }
             other => {
                 return Err(invalid(format!(
-                    "不认识的操作 {other}。可用：list、get、add、update、delete、promote、counts、import、export"
+                    "不认识的操作 {other}。可用：list、get、add、update、delete、promote、enable、disable、counts、import、export"
                 )));
             }
         }
