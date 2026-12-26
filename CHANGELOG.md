@@ -2,6 +2,13 @@
 
 本文件记录用户可见更新，格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.3.0] - 2026-12-26
+
+### Added
+
+- 联系人支持停用——写信联想不再带出，来往统计照常
+- 写信/阅读独立窗口、右键菜单增强、分栏拖拽、正文缩放、附件批量下载
+
 ## [0.2.0] - 2026-12-26
 
 ### Added
