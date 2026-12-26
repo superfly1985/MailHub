@@ -60,6 +60,13 @@ const sync = (file, re, replace) => {
 sync(CONF, /("version"\s*:\s*")[^"]+(")/, `$1${version}$2`);
 sync(PKG, /("version"\s*:\s*")[^"]+(")/, `$1${version}$2`);
 sync(WORKSPACE_CARGO, /^(version\s*=\s*")[^"]+(")/m, `$1${version}$2`);
+// 对齐完自动提交，否则下面的"工作树干净"检查会卡住自己
+const aligned = sh("git status --porcelain", { quiet: true }).trim();
+if (aligned) {
+  sh(`git add -A && git commit -m "发版版本号对齐 ${version}"`, { quiet: true });
+  sh("git push origin main", { quiet: true });
+  console.log(`  版本号对齐已提交并推送`);
+}
 
 // ---------- 2. 前置检查：干净的工作树、tag 已打、密钥在 ----------
 
