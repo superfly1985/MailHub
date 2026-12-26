@@ -121,6 +121,11 @@ impl FileStore {
             return Ok(Default::default());
         }
         let raw = std::fs::read_to_string(&self.path)?;
+        // 空文件（建了还没写入、或写一半断了）当空表处理，不能当成损坏：
+        // serde_json 对空串报 EOF，会让所有账号操作跟着失败
+        if raw.trim().is_empty() {
+            return Ok(Default::default());
+        }
         Ok(serde_json::from_str(&raw)?)
     }
 

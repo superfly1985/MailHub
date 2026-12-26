@@ -2,7 +2,7 @@
 // 远程图片默认不加载（防跟踪），点一下才放行。
 
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 import { useUi } from "../lib/store";
 import type { Addr } from "../lib/types";
@@ -92,7 +92,6 @@ function fmtDateCn(sec: number | null): string {
 export function MailFrame({ html, remote }: { html: string; remote: boolean }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
-  const [fit, setFit] = useState({ scale: 1, frameW: 0, fullH: 80, h: 80 });
   const doc = useMemo(() => buildDoc(html, remote), [html, remote]);
   const openCompose = useUi((s) => s.openCompose);
 
@@ -103,21 +102,29 @@ export function MailFrame({ html, remote }: { html: string; remote: boolean }) {
     let outer: ResizeObserver | undefined;
     // 内容比容器宽（营销邮件的定宽容器）：整个 iframe 等比缩小到正好放下，
     // 相当于 PDF 的适宽缩放，排版完整不裁字。scale 压在 iframe 元素上，
-    // 布局高度不变，所以外层 div 的高度要乘上 scale
+    // 布局高度不变，所以外层 div 的高度要乘上 scale。尺寸直接写样式不走
+    // React 状态：state 回环（布局 → 观察器 → setState → 布局）正是之前
+    // 画布自己往下长的根源，直接写是幂等的，天然收敛
     const fit = () => {
       const wrap = wrapRef.current;
-      const root = frame.contentDocument?.documentElement;
-      if (!wrap || !root) return;
+      const d = frame.contentDocument;
+      const root = d?.documentElement;
+      if (!wrap || !d || !root) return;
       const w = wrap.clientWidth;
       if (!w) return;
-      const contentW = Math.max(root.scrollWidth, frame.contentDocument?.body?.scrollWidth ?? 0);
-      const contentH = Math.ceil(root.scrollHeight) + 4;
+      // 量之前先把视口压回基础尺寸：scrollWidth/Height 取"内容和视口的较大者"，
+      // 缩放态留下的大视口会让缩小后的内容永远量不出来，画布退不回 1:1。
+      // 中间的过渡值和最终值在同一个任务里写完，浏览器不会把中间态画出来
+      frame.style.width = `${w}px`;
+      frame.style.height = "40px";
+      const contentW = Math.max(root.scrollWidth, d.body?.scrollWidth ?? 0);
       const scale = contentW > w + 1 ? Math.max(0.3, w / contentW) : 1;
-      setFit(
-        scale < 1
-          ? { scale, frameW: Math.ceil(contentW), fullH: contentH, h: Math.ceil(contentH * scale) + 4 }
-          : { scale: 1, frameW: 0, fullH: contentH, h: contentH },
-      );
+      // 高度要按最终宽度量：缩放态视口更宽，重排之后高度会变
+      frame.style.width = scale < 1 ? `${Math.ceil(contentW)}px` : "";
+      const fullH = Math.ceil(root.scrollHeight);
+      frame.style.height = `${fullH}px`;
+      frame.style.transform = scale < 1 ? `scale(${scale})` : "";
+      if (wrapRef.current) wrapRef.current.style.height = `${Math.ceil(fullH * scale)}px`;
     };
     // 正文里的链接交给系统浏览器打开；mailto 直接写信
     const onClick = (e: MouseEvent) => {
@@ -156,18 +163,13 @@ export function MailFrame({ html, remote }: { html: string; remote: boolean }) {
   }, [doc, openCompose]);
 
   return (
-    <div ref={wrapRef} className="overflow-hidden" style={{ height: fit.h }}>
+    <div ref={wrapRef} className="overflow-hidden" style={{ height: 80 }}>
       <iframe
         ref={ref}
         title="邮件正文"
         sandbox="allow-same-origin"
         srcDoc={doc}
-        style={{
-          width: fit.frameW || undefined,
-          height: fit.fullH,
-          transform: fit.scale < 1 ? `scale(${fit.scale})` : undefined,
-          transformOrigin: "0 0",
-        }}
+        style={{ height: 80, transformOrigin: "0 0" }}
         className="block w-full border-0"
       />
     </div>
