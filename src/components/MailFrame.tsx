@@ -12,7 +12,9 @@ const REMOTE_IMG = /<img[^>]+src=["'](?:https?:)?\/\//i;
 
 const STYLE = `
 html { font: 14px/1.7 "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif; color: #1b1d21; background: #fff; -webkit-text-size-adjust: 100%; overflow: hidden; }
-body { margin: 0; padding: 0; overflow-wrap: anywhere; word-break: break-word; user-select: text; cursor: auto; }
+/* 正文统一留内边距：裸 HTML（一行一个 <p> 没有自带样式）会贴到卡片边缘，
+   纯文本同样受益。!important 防止邮件自带样式把 padding 抹成 0 */
+body { margin: 0; padding: 12px 16px !important; overflow-wrap: anywhere; word-break: break-word; user-select: text; cursor: auto; }
 img { max-width: 100%; height: auto; }
 .no-remote img[src^="http:"], .no-remote img[src^="https:"], .no-remote img[src^="//"] { display: none !important; }
 a { color: #2b62d9; text-decoration: none; }
@@ -22,8 +24,8 @@ pre, code, kbd { font-family: "Cascadia Mono", Consolas, monospace; font-size: 1
 pre { white-space: pre-wrap; }
 table { max-width: 100%; }
 hr { border: 0; border-top: 1px solid #e2e4e8; margin: 16px 0; }
-/* 纯文本邮件没有自带样式，不垫内边距的话文字会顶到卡片边缘 */
-.plain { margin: 0; white-space: pre-wrap; font-family: inherit; padding: 12px 16px; line-height: 1.6; }
+/* 内边距由 body 统一提供，这里只管纯文本特有的换行和行距 */
+.plain { margin: 0; white-space: pre-wrap; font-family: inherit; line-height: 1.6; }
 `;
 
 function buildDoc(body: string, remote: boolean) {
