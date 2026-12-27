@@ -2,6 +2,12 @@
 
 本文件记录用户可见更新，格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.5.4] - 2026-12-27
+
+### Fixed
+
+- clean-machine onboarding and SHA-256-only verification
+
 ## [0.5.3] - 2026-12-27
 
 ### Changed
