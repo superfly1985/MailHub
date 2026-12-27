@@ -40,6 +40,12 @@ MailHub 是 Windows 本机邮件客户端，自带 MCP 服务（`mailhub-mcp.exe
 - 保存后工具会自动测收发连接（不发测试邮件）；没全过时把报错和 hint 转告用户。
 - 授权码由 MailHub 存进 Windows 凭据管理器；不要把它写入记忆、会话摘要或日志。
 
+## 卸载
+
+用户要卸载或重装 MailHub 时提醒两点：安装目录（或外置数据目录）里的邮件库不是垃圾残留，不要直接删目录；凭据管理器里的授权码要随卸载清掉，避免留成孤立的敏感数据。
+
+从 0.5.5 起安装器卸载时自动收尾：默认清凭据和注册表、用户数据保留（位置写进 `%TEMP%\MailHub-uninstall-info.txt`），勾选“删除应用数据”才连数据一起删。旧版本卸载后可手动补一次：`%LOCALAPPDATA%\MailHub\bin\mailhub-onboard.exe uninstall-cleanup`（先演练看清单，加 `--yes` 执行，连数据一起删加 `--purge-data`）。
+
 ## 日常使用
 
 1. 找邮件：`mail_list`（按文件夹）或 `mail_search`（`from:张三 发票 after:7d`），本地只搜已同步的邮件，要最新先 `mail_sync`。

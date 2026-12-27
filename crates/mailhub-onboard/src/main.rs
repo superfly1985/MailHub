@@ -2,6 +2,7 @@
 //! 一次接入。只做本机检测、配置备份/写入和只读验证，不收集邮箱授权码、不碰云端账号。
 
 mod adapters;
+mod cleanup;
 mod dl;
 mod probe;
 mod skill;
@@ -16,18 +17,19 @@ fn main() {
 
 const EXIT_ERROR: i32 = 1;
 
-fn flags(args: &[String]) -> (bool, bool, bool, bool, bool) {
+fn flags(args: &[String]) -> (bool, bool, bool, bool, bool, bool) {
     (
         args.iter().any(|a| a == "--dry-run"),
         args.iter().any(|a| a == "--confirm"),
         args.iter().any(|a| a == "--live"),
         args.iter().any(|a| a == "--no-skill"),
         args.iter().any(|a| a == "--no-install-client"),
+        args.iter().any(|a| a == "--purge-data"),
     )
 }
 
 fn run(args: &[String]) -> i32 {
-    let (dry_run, confirm, live, no_skill, no_install_client) = flags(args);
+    let (dry_run, confirm, live, no_skill, no_install_client, purge_data) = flags(args);
     let cmd = args.first().map(String::as_str).unwrap_or("");
     let install = MailHubInstall::detect();
     let rest: Vec<String> = args.iter().skip(1).cloned().collect();
@@ -38,6 +40,7 @@ fn run(args: &[String]) -> i32 {
         "install-and-configure" => cmd_install(&install, rest.first(), dry_run, confirm, !no_skill, no_install_client),
         "verify" => cmd_verify(&install, rest.first(), live),
         "remove" => cmd_remove(rest.first(), dry_run, confirm),
+        "uninstall-cleanup" => cmd_cleanup(&install, confirm || rest.iter().any(|a| a == "--yes"), purge_data),
         "diagnose" => cmd_diagnose(&install),
         "" | "help" | "--help" | "-h" => {
             print_help();
@@ -81,6 +84,9 @@ fn print_help() {
          \x20     --no-skill 不装接入 Skill；--no-install-client 仅阻止残留接入程序重装缺失的 MailHub\n\
          \x20 mailhub-onboard verify <agent|all> [--live]        验证 MCP 程序和配置；--live 额外做一次只读调用\n\
          \x20 mailhub-onboard remove <agent> [--confirm]         移除本程序添加的 mailhub 配置（先备份）\n\
+         \x20 mailhub-onboard uninstall-cleanup [--purge-data] [--yes]\n\
+         \x20     卸载收尾：清 Windows 凭据管理器里的 MailHub 条目和注册表 HKCU\\Software\\mailhub；\n\
+         \x20     用户数据默认保留并告知位置，--purge-data 连数据一起删；不带 --yes 只演练\n\
          \x20 mailhub-onboard diagnose                           输出脱敏的诊断信息\n\
          \n\
          邮箱账号不由本程序收集：接入完成后用 mail_account_add 由用户在会话里提供邮箱地址和授权码。",
@@ -327,6 +333,82 @@ fn cmd_remove(agent_arg: Option<&String>, dry_run: bool, confirm: bool) -> Resul
     }
     for l in &lines {
         println!("  {l}");
+    }
+    Ok(())
+}
+
+/// 卸载收尾：清凭据 + 注册表；数据默认保留并告知位置，--purge-data 时一并删除。
+/// 安装器的卸载钩子和手动收尾都走这里；不带 --yes 一律只演练。
+fn cmd_cleanup(install: &MailHubInstall, yes: bool, purge: bool) -> Result<(), CmdError> {
+    let targets = cleanup::credential_targets()?;
+    let default_root = cleanup::default_data_root();
+    let root = cleanup::data_root(&install.home);
+    let reg_present = cleanup::registry_present();
+    let is_default = root == default_root;
+
+    let mut plan = Vec::new();
+    if targets.is_empty() {
+        plan.push("凭据管理器：没有 MailHub 条目（无需清理）".to_string());
+    } else {
+        plan.push(format!(
+            "凭据管理器：删除 {} 条 MailHub 条目（邮箱授权码、云端备份凭据）",
+            targets.len()
+        ));
+        for t in &targets {
+            plan.push(format!("    - {t}"));
+        }
+    }
+    plan.push(format!(
+        "注册表 HKCU\\Software\\mailhub：{}",
+        if reg_present { "删除" } else { "不存在（无需清理）" }
+    ));
+    if purge {
+        plan.push(format!(
+            "用户数据：删除 {}（{}）",
+            root.display(),
+            if is_default { "安装目录里的数据项，程序文件不动" } else { "外置数据目录" }
+        ));
+    } else {
+        plan.push(format!("用户数据：保留 {}", root.display()));
+    }
+
+    if !yes {
+        println!("【演练模式】卸载收尾将执行（未做任何修改）：");
+        for l in &plan {
+            println!("  {l}");
+        }
+        println!("\n确认后加 --yes 执行；要把用户数据一并删除再加 --purge-data。");
+        return Ok(());
+    }
+
+    if purge {
+        // 数据要清掉，先把还在跑的 MailHub 进程停掉，否则库文件被锁着删不掉
+        for proc in ["MailHub.exe", "mailhub-mcp.exe"] {
+            let _ = std::process::Command::new("taskkill").args(["/IM", proc, "/F"]).status();
+        }
+    }
+
+    if targets.is_empty() {
+        println!("凭据管理器：没有 MailHub 条目");
+    } else {
+        let (ok, failed) = cleanup::delete_credentials(&targets);
+        println!("凭据管理器：已删除 {ok}/{} 条 MailHub 条目", targets.len());
+        for f in &failed {
+            println!("  失败：{f}");
+        }
+    }
+    if reg_present {
+        cleanup::remove_registry()?;
+        println!("注册表 HKCU\\Software\\mailhub：已删除");
+    }
+
+    if purge {
+        let removed = cleanup::purge_data(&root, &default_root)?;
+        println!("用户数据已删除：{}（清掉 {} 项）", root.display(), removed.len());
+    } else {
+        let info = cleanup::write_uninstall_info(&root)?;
+        println!("用户数据已保留：{}", root.display());
+        println!("说明文件：{}", info.display());
     }
     Ok(())
 }

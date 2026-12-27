@@ -269,6 +269,24 @@ $onboard = "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe"
 
 `verify --live` 只检查 Agent 配置和 MCP 程序协议层（含只读 `mail_accounts` 调用），不证明 Agent 当前会话已加载工具；完成表中激活步骤后，仍要在会话里检查工具列表并做一次只读调用。ZCode、WorkBuddy、DSH 都显示 `mcp__mailhub__mail_*` 前缀；Codex 的展示名称以它的 MCP 面板为准。
 
+## 卸载与清理
+
+从 0.5.5 版安装包起，卸载 MailHub 时安装器会自动收尾：
+
+- 删除 Windows 凭据管理器里所有 MailHub 条目（邮箱授权码、云端备份凭据），删除注册表 `HKCU\Software\mailhub`；
+- 用户数据（邮件库、邮件原文、附件）默认保留，位置写进 `%TEMP%\MailHub-uninstall-info.txt`——卸载界面的提示一闪而过，静默卸载没有窗口，以这个文件为准；
+- 卸载界面勾选“删除应用数据”（或静默卸载加 `/DELETEAPPDATA`）时，连用户数据一起删除；数据目录若移到了别处，只删 MailHub 自己的数据项，不碰目录里的其他文件。
+
+0.5.4 及更早版本卸载时不做上述清理、也没有任何提示：安装目录里的数据目录看起来像“残留”，不要当垃圾删——先跑一次收尾确认。旧卸载器只删主程序，`bin\mailhub-onboard.exe` 通常还在，可以直接：
+
+```powershell
+& "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe" uninstall-cleanup                            # 演练：只列清单不改动
+& "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe" uninstall-cleanup --yes                      # 清凭据+注册表，数据保留并告知位置
+& "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe" uninstall-cleanup --yes --purge-data         # 连用户数据一起删
+```
+
+`bin\mailhub-onboard.exe` 也被删掉的情况下手动收尾：凭据管理器里删掉以 `.MailHub` 结尾的条目；删除注册表键 `HKCU\Software\mailhub`；数据目录看安装目录里 `data-location.json` 指向的位置，没有指针文件就在 `%LOCALAPPDATA%\MailHub`。
+
 ## 安全与隐私
 
 - MCP 与 MailHub 之间只在 `127.0.0.1` 通信，带启动时随机生成的令牌；令牌和授权码都不要写进日志或对话。
