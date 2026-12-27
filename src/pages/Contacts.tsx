@@ -178,16 +178,16 @@ export function Contacts() {
                   type="button"
                   onClick={() => setTag(t.key)}
                   className={cn(
-                    "flex shrink-0 items-center rounded-full px-2.5 py-1 text-[0.929rem] transition-colors",
-                    // 选中具体标签用它自己的颜色当底，身份不丢；「全部」不代表任何标签，才用主题蓝
+                    // 和工具栏按钮同款形态（h-7 圆角描边），只有底色随选中/标签身份变化
+                    "inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-md border border-line px-2.5 text-[0.929rem] font-medium transition-colors",
                     tag === t.key
                       ? t.key
                         ? tagColor(t.key)
-                        : "bg-accent-soft font-medium text-accent-fg"
-                      : "bg-surface-2 text-fg-2 hover:text-fg",
+                        : "bg-accent-soft text-accent-fg"
+                      : "bg-surface text-fg-2 hover:bg-surface-2 hover:text-fg",
                   )}
                 >
-                  {t.key && tag !== t.key && <span className={cn("mr-1.5 h-2 w-2 rounded-full", tagDot(t.key))} aria-hidden />}
+                  {t.key && <span className={cn("mr-1.5 h-2 w-2 shrink-0 rounded-full", tagDot(t.key))} aria-hidden />}
                   {t.label}
                 </button>
               ))}
