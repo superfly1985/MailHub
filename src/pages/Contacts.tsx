@@ -23,7 +23,7 @@ import {
   useSaveGroup,
   useSetContactEnabled,
 } from "../lib/queries";
-import { tagColor, tagOptions } from "../lib/tags";
+import { tagColor, tagDot, tagOptions } from "../lib/tags";
 import { toastError, useUi } from "../lib/store";
 import type { Contact, GroupMember, MailGroup, MailGroupInput } from "../lib/types";
 
@@ -178,18 +178,23 @@ export function Contacts() {
                   type="button"
                   onClick={() => setTag(t.key)}
                   className={cn(
-                    "flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-[0.929rem] transition-colors",
-                    tag === t.key ? "bg-accent-soft font-medium text-accent-fg" : "bg-surface-2 text-fg-2 hover:text-fg",
+                    "flex shrink-0 items-center rounded-full px-2.5 py-1 text-[0.929rem] transition-colors",
+                    // 选中具体标签用它自己的颜色当底，身份不丢；「全部」不代表任何标签，才用主题蓝
+                    tag === t.key
+                      ? t.key
+                        ? tagColor(t.key)
+                        : "bg-accent-soft font-medium text-accent-fg"
+                      : "bg-surface-2 text-fg-2 hover:text-fg",
                   )}
                 >
-                  {t.key && <span className={cn("mr-1.5 h-1.5 w-1.5 rounded-full", tagColor(t.key))} aria-hidden />}
+                  {t.key && tag !== t.key && <span className={cn("mr-1.5 h-2 w-2 rounded-full", tagDot(t.key))} aria-hidden />}
                   {t.label}
                 </button>
               ))}
             </div>
           )}
 
-          <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="min-h-0 flex-1 overflow-auto">
             {list.isPending ? (
               <div className="flex h-full items-center justify-center text-fg-3">
                 <Spinner className="h-5 w-5" />
@@ -202,16 +207,16 @@ export function Contacts() {
                 hint={q ? "换个关键词试试" : tag ? `没有打了「${tag}」标签的联系人` : "收发过的联系人会自动记录；也可以点“导入”从外部通讯录带入"}
               />
             ) : (
-              <table className="w-full border-collapse text-sm">
+              <table className="w-full min-w-[760px] table-fixed border-collapse text-sm">
                 <thead className="sticky top-0 bg-surface text-left text-xs text-fg-3">
                   <tr className="border-b border-line">
-                    <Th className="w-56 pl-4">姓名</Th>
-                    <Th className="w-80">邮箱</Th>
+                    <Th className="w-44 pl-4">姓名</Th>
+                    <Th className="w-64">邮箱</Th>
                     <Th>标签 / 备注</Th>
                     <Th className="w-16">来源</Th>
                     <Th className="w-16 text-right">来往</Th>
-                    <Th className="w-24 text-right">最近</Th>
-                    <Th className="w-28" />
+                    <Th className="w-20 text-right">最近</Th>
+                    <Th className="w-24" />
                   </tr>
                 </thead>
                 <tbody>
@@ -224,20 +229,20 @@ export function Contacts() {
                           {!c.enabled && <span className="shrink-0 rounded bg-surface-2 px-1.5 py-px text-xs text-fg-3">已停用</span>}
                         </div>
                       </td>
-                      <td className="select-text text-fg-2">{c.email}</td>
-                      <td className="max-w-64">
+                      <td className="select-text truncate text-fg-2">{c.email}</td>
+                      <td>
                         <div className="flex min-w-0 items-center gap-2">
                           <TagCell tag={c.group} options={tagOptions(usedTags)} onPick={(t) => applyTag(c, t)} />
                           <span className="min-w-0 truncate text-fg-2">{c.note}</span>
                         </div>
                       </td>
                       <td>
-                        <span className={cn("rounded px-1.5 py-px text-xs", c.source === "auto" ? "bg-surface-2 text-fg-3" : "bg-accent-soft text-accent-fg")}>
+                        <span className={cn("whitespace-nowrap rounded px-1.5 py-px text-xs", c.source === "auto" ? "bg-surface-2 text-fg-3" : "bg-accent-soft text-accent-fg")}>
                           {SOURCE_LABEL[c.source] ?? c.source}
                         </span>
                       </td>
                       <td className="text-right tabular-nums text-fg-2">{c.hit_count}</td>
-                      <td className="text-right text-xs text-fg-3">{fmtRelative(c.last_seen)}</td>
+                      <td className="overflow-hidden whitespace-nowrap text-right text-xs text-fg-3">{fmtRelative(c.last_seen)}</td>
                       <td>
                         <div className="flex items-center justify-end gap-0.5 pr-2 opacity-0 transition-opacity group-hover:opacity-100">
                           <Button
@@ -282,7 +287,7 @@ export function Contacts() {
 }
 
 function Th({ children, className }: { children?: ReactNode; className?: string }) {
-  return <th className={cn("px-2 py-2 font-normal", className)}>{children}</th>;
+  return <th className={cn("overflow-hidden whitespace-nowrap px-2 py-2 font-normal", className)}>{children}</th>;
 }
 
 /** 弹窗按编辑对象重挂：state 在组件本体上，key 必须挂在组件调用处才重建表单 */
@@ -644,7 +649,7 @@ function TagMenu({
           onClick={() => onPick(t)}
           className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[0.929rem] hover:bg-surface-2"
         >
-          <span className={cn("h-2 w-2 shrink-0 rounded-full", tagColor(t))} aria-hidden />
+          <span className={cn("h-2 w-2 shrink-0 rounded-full", tagDot(t))} aria-hidden />
           <span className="min-w-0 flex-1 truncate">{t}</span>
           {t === current && <Check className="h-3.5 w-3.5 shrink-0 text-accent" />}
         </button>

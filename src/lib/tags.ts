@@ -31,3 +31,23 @@ export function tagColor(tag: string): string {
   return TAG_COLORS[Math.abs(h) % TAG_COLORS.length];
 }
 
+/** 实色小圆点：和 tagColor 同哈希同顺序，8px 的点用浅色底几乎看不见，得用饱和色 */
+const DOT_COLORS = [
+  "bg-amber-500",
+  "bg-sky-500",
+  "bg-emerald-500",
+  "bg-rose-500",
+  "bg-violet-500",
+  "bg-cyan-500",
+  "bg-orange-500",
+  "bg-fuchsia-500",
+];
+
+export function tagDot(tag: string): string {
+  const t = tag.trim();
+  if (!t) return "bg-fg-3";
+  let h = 0;
+  for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0;
+  return DOT_COLORS[Math.abs(h) % DOT_COLORS.length];
+}
+
