@@ -386,7 +386,7 @@ const MessageRow = memo(function MessageRow({
           ) : (
             m.sender_is_self && (
               <span
-                className="shrink-0 rounded bg-surface-2 px-1.5 py-px text-xs leading-4 text-fg-2 ring-1 ring-inset ring-line"
+                className="shrink-0 rounded bg-accent/10 px-1.5 py-px text-xs leading-4 text-accent"
                 title="本机自己的账号发出"
               >
                 自己
