@@ -21,7 +21,7 @@
 C:\Users\<用户名>\AppData\Local\MailHub\bin\mailhub-mcp.exe
 ```
 
-MailHub 本体没开也能用：第一次调用工具时 `mailhub-mcp.exe` 会自己把 MailHub 拉起来（后台运行、不弹窗）。邮箱账号要提前在 MailHub 里加好（设置 → 账号，邮箱 + 授权码）。
+MailHub 本体没开也能用：第一次调用工具时 `mailhub-mcp.exe` 会自己把 MailHub 拉起来（后台运行、不弹窗）。邮箱账号要提前在 MailHub 里加好（设置 → 邮箱账号 → 右上角「添加邮箱」，邮箱 + 授权码）。
 
 ### 2. 写配置
 

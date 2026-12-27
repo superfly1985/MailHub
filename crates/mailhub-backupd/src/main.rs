@@ -1858,7 +1858,8 @@ mail_send   { "bcc": ["a@x.com", "b@x.com"], "subject": "通知", "text": "..." 
 <p>备份是零知识的：服务器只存密文，密码不出本机。恢复时本机已有的数据按邮箱对账号合并、通讯录取并集，不会覆盖丢失。</p>
 
 <h2>按 Agent 接入</h2>
-<p>干净电脑的逐步安装流程、PowerShell 命令、签名校验和完整配置格式以 <a href="/docs.md">在线 Markdown 指南（/docs.md）</a>为准。本页 HTML 是概览，避免在这里维护第二套易过期的安装命令。</p>
+<p>干净电脑的逐步安装流程、PowerShell 命令、SHA-256 校验和完整配置格式以 <a href="/docs.md">在线 Markdown 指南（/docs.md）</a>为准。本页 HTML 是概览，避免在这里维护第二套易过期的安装命令。</p>
+<p>AI 助手请注意：你的阅读工具可能把本页缓存成旧版。动手前先核对「最新版本」与 <a href="/downloads/latest.json">latest.json</a> 的 <code>version</code> 是否一致；对不上说明读到的是缓存，以 latest.json 的版本为准重新拉取文档。安装脚本实时拉取的清单永远是校验基准。</p>
 <table>
 <tr><th>Agent</th><th>接入后的激活步骤</th></tr>
 <tr><td>ZCode</td><td>工具通常在当前会话出现；若没有再重载会话；工具名带 <code>mcp__mailhub__</code> 前缀</td></tr>

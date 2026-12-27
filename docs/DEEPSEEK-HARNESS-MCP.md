@@ -37,10 +37,10 @@ C:\Users\<用户名>\AppData\Local\MailHub\bin\mailhub-mcp.exe
 ```
 
 本机实际路径包含空格，在 YAML 里用单引号包住即可，反斜杠不用双写。
-邮箱账号要提前在 MailHub 里加好（设置 → 账号，邮箱 + 授权码）。
+邮箱账号要提前在 MailHub 里加好（设置 → 邮箱账号 → 右上角「添加邮箱」，邮箱 + 授权码）。
 
 MailHub 本体没开也能用：第一次真正调用工具时，`mailhub-mcp.exe` 会尝试
-以 `--silent` 拉起 `MailHub.exe`，最长等约 30 秒让本地接口就绪。因此只
+以 `--silent` 拉起 `MailHub.exe`，最长等约 60 秒让本地接口就绪。因此只
 看插件是否加载成功，不代表邮件后端已经可用。
 
 ### 2. 准备 config-only bundle
