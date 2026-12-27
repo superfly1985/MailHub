@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/mailhub-core", "crates/mailhub-mcp", "crates/mailhub-backupd", "crates/mailhub-onboard", "src-tauri"]
 
 [workspace.package]
-version = "0.5.2"
+version = "0.5.3"
 edition = "2024"
 license = "MIT"
 
