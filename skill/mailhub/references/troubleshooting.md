@@ -5,6 +5,7 @@
 ## 1. `mailhub-onboard check` 或工具调用报“连不上 MailHub 主程序”
 
 - 看 MailHub 是否在运行（托盘有图标）。没开也没关系：第一次调用工具时 `mailhub-mcp.exe` 会自动把它拉起来（后台、不弹窗），最多等 30 秒。
+- 找不到 `mailhub-onboard.exe` / `MailHub.exe`：这台电脑还没装客户端。按在线文档 <https://mailhub-backup.meta-qa.cn/docs> “按 Agent 接入”的第 0 步先装 MailHub（可读 `/downloads/latest.json` 自动下载静默安装）。
 - 检查 `<安装目录>\bin\mailhub-mcp.exe` 是否存在。路径被移动过就重新跑 `install-and-configure`，程序会把各 Agent 的 `command` 更新到新位置（先备份）。
 - `mailhub-onboard diagnose` 给出脱敏的路径、版本和探测结果。
 

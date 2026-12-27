@@ -188,6 +188,12 @@ mail_contacts { "action": "tag",
 
 接入程序 `mailhub-onboard.exe`（和 mailhub-mcp.exe 同目录，随安装包发布）可以自动完成下面这些配置；这里同时给出手动做法。各家的 `command` 都要按本机实际安装位置生成，不要照抄示例路径。
 
+**第 0 步（新电脑）：先确认客户端装没装。** 接入程序和 MCP 程序都在 MailHub 安装目录的 `bin\` 里（一般是 `C:\Users\<用户名>\AppData\Local\MailHub\bin\`）；找不到 `mailhub-onboard.exe` 就是这台电脑还没装 MailHub，先装客户端（装完不用手动打开，MCP 首次调用会自动拉起）：
+
+- **Agent 自动装（推荐）**：读 <https://mailhub-backup.meta-qa.cn/downloads/latest.json>，取 `platforms["windows-x86_64"].url` 下载官方安装包，然后运行 `安装包 /S` 静默安装（按当前用户安装，不需要管理员权限）。
+- **手动装**：从下载页 <https://mailhub-backup.meta-qa.cn/downloads/> 拿安装包，正常点安装向导。
+- `bin\` 里有接入程序但客户端没了（部分卸载等）：照常跑 `install-and-configure <agent> --dry-run`，程序会给出「下载官方安装包并启动安装向导」的计划，`--confirm` 后自动下载安装，装完重跑同一条命令继续配置。
+
 | Agent | 配置方式 | 生效步骤 |
 |---|---|---|
 | ZCode | 用户配置 `~/.zcode/cli/config.json` 的 `mcp.servers.mailhub`，值 `{"type": "stdio", "command": "<exe 路径>"}`；接入 Skill 装到 `~/.zcode/skills/mailhub/` | 重启或重载会话 |
