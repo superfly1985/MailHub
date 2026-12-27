@@ -255,7 +255,7 @@ pub struct BackupArgs {
     /// change_password：新密码
     #[serde(default)]
     pub new_password: Option<String>,
-    /// unlink：是否连服务器上的账号和数据一起删（默认 false，只退出本机）
+    /// unlink：是否连服务器上的账号和数据一起删（默认 false，只退出本机）；true 必须同时给 password
     #[serde(default)]
     pub delete_cloud: Option<bool>,
     /// status：是否探测服务器在线，默认 true

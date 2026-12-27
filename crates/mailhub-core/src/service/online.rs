@@ -563,10 +563,23 @@ impl Service {
     }
 
     /// 删除云端账号。delete_cloud=true 时连服务器上的账号和数据一起删，成功才清本地——
-    /// 服务器够不着时不允许静默丢掉远端
-    pub fn online_unlink(&self, delete_cloud: bool) -> Result<Value> {
+    /// 服务器够不着时不允许静默丢掉远端；这种删除必须带上云端密码做本人校验
+    pub fn online_unlink(&self, delete_cloud: bool, password: Option<&str>) -> Result<Value> {
         let st = load_state(&self.ctx)?;
         if delete_cloud && st.enabled && !st.user_id.is_empty() {
+            let stored = self
+                .ctx
+                .secrets
+                .get(KEY_PASSWORD)?
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| Error::config("云端密码丢失，请重新登录后再删除"))?;
+            let typed = password.unwrap_or_default().trim();
+            if typed.is_empty() {
+                return Err(Error::config("删除云端账号需要输入云端密码确认"));
+            }
+            if typed != stored {
+                return Err(Error::config("云端密码不对"));
+            }
             let auth = auth_header(&self.ctx)?;
             let base = server_base(&st);
             let resp = httpc::request("DELETE", &format!("{base}/v1/account"), &[("Authorization", &auth)], None, OP_TIMEOUT)?;

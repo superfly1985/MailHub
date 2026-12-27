@@ -136,7 +136,7 @@ export const api = {
   onlineUpload: () => call<{ version: number; size: number }>("POST", "online/upload"),
   onlineRestore: (password?: string) => call<RestoreReport>("POST", "online/restore", { password: password ?? null }),
   onlineChangePassword: (newPassword: string) => call<{ version: number }>("POST", "online/password", { new_password: newPassword }),
-  onlineUnlink: (deleteCloud: boolean) => call<{ ok: true }>("POST", "online/unlink", { delete_cloud: deleteCloud }),
+  onlineUnlink: (deleteCloud: boolean, password?: string) => call<{ ok: true }>("POST", "online/unlink", { delete_cloud: deleteCloud, password: password ?? null }),
 };
 
 // 不走接口的系统功能

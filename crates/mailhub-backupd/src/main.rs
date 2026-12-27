@@ -1854,7 +1854,7 @@ mail_send   { "bcc": ["a@x.com", "b@x.com"], "subject": "通知", "text": "..." 
 <p><code>attachment_id</code>（来自 <code>mail_read</code> 的 <code>attachments[].id</code>）+ <code>path</code>（目录用原文件名，或完整文件路径；不填存到 MailHub 附件目录）。返回保存后的文件路径。</p>
 
 <h3>mail_backup</h3>
-<p><code>action</code>：<code>status</code>（登录和同步状态）| <code>register</code>（注册云端账号并开始备份）| <code>login</code>（换电脑后在本机登录已有账号）| <code>logout</code> | <code>upload</code>（立即上传）| <code>restore</code>（把服务器备份恢复到本机）| <code>change_password</code> | <code>unlink</code>（删除云端账号）。</p>
+<p><code>action</code>：<code>status</code>（登录和同步状态）| <code>register</code>（注册云端账号并开始备份）| <code>login</code>（换电脑后在本机登录已有账号）| <code>logout</code> | <code>upload</code>（立即上传）| <code>restore</code>（把服务器备份恢复到本机）| <code>change_password</code> | <code>unlink</code>（删除云端账号；<code>delete_cloud=true</code> 时必须同时传用户的云端 <code>password</code>，服务端校验通过才删）。</p>
 <p>备份是零知识的：服务器只存密文，密码不出本机。恢复时本机已有的数据按邮箱对账号合并、通讯录取并集，不会覆盖丢失。</p>
 
 <h2>按 Agent 接入</h2>

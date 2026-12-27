@@ -3,10 +3,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { type Update } from "@tauri-apps/plugin-updater";
-import { Archive, ArchiveRestore, CloudDownload, CloudOff, FolderInput, FolderPlus, KeyRound, LogIn, LogOut, Pencil, Plus, RefreshCw, Settings, ShieldCheck, Trash, Trash2, TriangleAlert, UserPlus, Users } from "lucide-react";
+import { Archive, ArchiveRestore, CloudDownload, CloudOff, FolderInput, FolderPlus, KeyRound, LogIn, MoreHorizontal, Pencil, Plus, RefreshCw, Settings, ShieldCheck, Trash, TriangleAlert, UserPlus, Users } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { CloudLoginModal, CloudRegisterModal } from "./CloudAuth";
+import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { AccountForm } from "./AccountForm";
 import { Avatar } from "./Avatar";
 import { Button, CopyBox, Field, Input, Modal, Select, Toggle } from "./ui";
@@ -830,14 +831,22 @@ function McpTab() {
 
 // ---------- 云端账号 ----------
 
-type CloudDialog = "register" | "login" | "password" | "unlink" | "restore" | null;
+type CloudDialog = "register" | "login" | "password" | "delete" | null;
 
 function CloudAccountSection() {
   const [status, setStatus] = useState<OnlineStatus | null>(null);
   const [dialog, setDialog] = useState<CloudDialog>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const pushToast = useUi((s) => s.pushToast);
-  const qc = useQueryClient();
+
+  // ⋯ 里的低频操作；四字文案是用户定的，改措辞先问
+  const moreItems: MenuItem[] = [
+    { label: "修改密码", onClick: () => setDialog("password") },
+    { label: "退出登录", onClick: () => void logout() },
+    { separator: true, label: "" },
+    { label: "永久删除", danger: true, onClick: () => setDialog("delete") },
+  ];
 
   // 每 60 秒探测一次服务器，状态变化和失败提示都从这里来
   useEffect(() => {
@@ -864,7 +873,7 @@ function CloudAccountSection() {
     setBusy(true);
     try {
       const r = await api.onlineUpload();
-      pushToast({ kind: "success", text: `已上传版本 v${r.version}（${fmtBytes(r.size)}）` });
+      pushToast({ kind: "success", text: `已同步，云端 v${r.version} · ${fmtBytes(r.size)}；云端的新改动已合并进本机` });
       await refresh();
     } catch (e) {
       toastError(e);
@@ -1018,40 +1027,29 @@ function CloudAccountSection() {
           )
         )}
 
-        {/* 主操作一行；次操作（退出/删除）分隔线后一起靠右，不再孤行 */}
-        <div className="flex flex-wrap gap-1.5 border-t border-line pt-3">
+        {/* 方案三：常驻只有「自动同步」，低频操作收进右侧 ⋯ 菜单 */}
+        <div className="flex items-center gap-1.5 border-t border-line pt-3">
           <Button size="sm" variant="primary" disabled={busy} onClick={() => void uploadNow()}>
             <RefreshCw className="h-3.5 w-3.5" />
-            立即上传
+            自动同步
           </Button>
-          <Button size="sm" onClick={() => setDialog("restore")}>
-            <CloudDownload className="h-3.5 w-3.5" />
-            从云端恢复
-          </Button>
-          <Button size="sm" onClick={() => setDialog("password")}>改密码</Button>
           <span className="flex-1" />
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void logout()}>
-            <LogOut className="h-3.5 w-3.5" />
-            退出登录
-          </Button>
-          <Button size="sm" variant="danger" onClick={() => setDialog("unlink")}>
-            <Trash2 className="h-3.5 w-3.5" />
-            删除账号
+          <Button
+            size="sm"
+            aria-label="更多操作"
+            title="更多操作"
+            disabled={busy}
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              setMenu({ x: r.right, y: r.bottom + 4 });
+            }}
+          >
+            <MoreHorizontal className="h-3.5 w-3.5" />
           </Button>
         </div>
       </div>
 
-      {dialog === "restore" && (
-        <CloudRestoreModal
-          onClose={() => setDialog(null)}
-          onDone={() => {
-            setDialog(null);
-            void refresh();
-            void qc.invalidateQueries({ queryKey: ["accounts"] });
-            void qc.invalidateQueries({ queryKey: ["settings"] });
-          }}
-        />
-      )}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={moreItems} onClose={() => setMenu(null)} />}
       {dialog === "login" && (
         <CloudLoginModal
           defaultUsername={status.username}
@@ -1071,8 +1069,8 @@ function CloudAccountSection() {
           }}
         />
       )}
-      {dialog === "unlink" && (
-        <CloudUnlinkModal
+      {dialog === "delete" && (
+        <CloudDeleteModal
           onClose={() => setDialog(null)}
           onDone={() => {
             setDialog(null);
@@ -1081,57 +1079,6 @@ function CloudAccountSection() {
         />
       )}
     </Section>
-  );
-}
-
-function CloudRestoreModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState(false);
-  const pushToast = useUi((s) => s.pushToast);
-  const qc = useQueryClient();
-
-  const submit = async () => {
-    setBusy(true);
-    try {
-      const r = await api.onlineRestore(password || undefined);
-      pushToast({
-        kind: "success",
-        text: `恢复完成：账号 ${r.accounts} 个，新联系人 ${r.contacts_new} 位、保留已有 ${r.contacts_kept} 位，邮件组新建 ${r.groups_new} 个`,
-      });
-      await qc.invalidateQueries({ queryKey: ["accounts"] });
-      await qc.invalidateQueries({ queryKey: ["settings"] });
-      onDone();
-    } catch (e) {
-      toastError(e);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      title="从云端恢复"
-      width="max-w-md"
-      footer={
-        <>
-          <Button onClick={onClose}>取消</Button>
-          <Button variant="primary" disabled={busy} onClick={() => void submit()}>
-            {busy ? "恢复中…" : "开始恢复"}
-          </Button>
-        </>
-      }
-    >
-      <div className="space-y-4 p-5">
-        <div className="rounded-lg border border-warning/50 bg-warning/5 p-3 text-[0.929rem] leading-relaxed text-fg-2">
-          服务器上的最新备份会恢复到本机：按邮箱对上现有账号并更新配置和授权码，通讯录按邮箱去重，偏好设置用云端覆盖。本机多余的账号和联系人不受影响。
-        </div>
-        <Field label="密码" hint="留空 = 用本机已保存的密码">
-          <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus />
-        </Field>
-      </div>
-    </Modal>
   );
 }
 
@@ -1193,22 +1140,19 @@ function CloudPasswordModal({ onClose, onDone }: { onClose: () => void; onDone: 
 }
 
 /** 删除云端账号：服务器上的账号和全部备份一起删，本机退出登录 */
-function CloudUnlinkModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+/// 永久删除云端账号：两步确认——先输云端密码验明本人，再手输「永久删除」四个字放行
+function CloudDeleteModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const [step, setStep] = useState<1 | 2>(1);
+  const [password, setPassword] = useState("");
+  const [confirmText, setConfirmText] = useState("");
   const [busy, setBusy] = useState(false);
   const pushToast = useUi((s) => s.pushToast);
 
   const submit = async () => {
-    const yes = await ask("确定删除云端账号？服务器上的全部备份会被删掉，无法撤销。本机数据不受影响，之后可以重新注册。", {
-      title: "删除云端账号",
-      kind: "warning",
-      okLabel: "删除",
-      cancelLabel: "取消",
-    });
-    if (!yes) return;
     setBusy(true);
     try {
-      await api.onlineUnlink(true);
-      pushToast({ kind: "info", text: "云端账号已删除，本机已退出登录" });
+      await api.onlineUnlink(true, password);
+      pushToast({ kind: "info", text: "云端账号已永久删除，本机邮件数据不受影响" });
       onDone();
     } catch (e) {
       toastError(e);
@@ -1221,22 +1165,44 @@ function CloudUnlinkModal({ onClose, onDone }: { onClose: () => void; onDone: ()
     <Modal
       open
       onClose={onClose}
-      title="删除云端账号"
+      title="永久删除云端账号"
       width="max-w-md"
       footer={
-        <>
-          <Button onClick={onClose}>取消</Button>
-          <Button variant="danger" disabled={busy} onClick={() => void submit()}>
-            {busy ? "处理中…" : "删除账号"}
-          </Button>
-        </>
+        step === 1 ? (
+          <>
+            <Button onClick={onClose}>取消</Button>
+            <Button variant="danger" disabled={!password.trim()} onClick={() => setStep(2)}>
+              下一步
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button onClick={() => setStep(1)}>上一步</Button>
+            <Button variant="danger" disabled={confirmText !== "永久删除" || busy} onClick={() => void submit()}>
+              {busy ? "删除中…" : "永久删除"}
+            </Button>
+          </>
+        )
       }
     >
       <div className="space-y-4 p-5">
         <div className="flex items-start gap-2 rounded border border-danger/40 bg-danger/5 px-3 py-2 text-[0.929rem] text-danger">
           <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>服务器上的密文会全部删除，无法撤销。只是想在这台电脑上停止同步的话，用「退出登录」就够了。</span>
+          <span>
+            {step === 1
+              ? "服务器上的账号和全部备份密文会被删除，无法撤销。本机的邮件数据不受影响。只是想在这台电脑上停止同步的话，用「退出登录」就够了。"
+              : "最后一步：删除后所有设备都会退出登录，服务器上的密文不可找回。"}
+          </span>
         </div>
+        {step === 1 ? (
+          <Field label="云端密码" hint="输入当前云端账号的密码，确认是本人操作">
+            <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus />
+          </Field>
+        ) : (
+          <Field label="输入「永久删除」四个字确认" hint="输入一致后删除按钮才可用">
+            <Input value={confirmText} onChange={(e) => setConfirmText(e.target.value)} autoFocus placeholder="永久删除" />
+          </Field>
+        )}
       </div>
     </Modal>
   );

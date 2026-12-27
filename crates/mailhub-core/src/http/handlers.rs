@@ -431,7 +431,7 @@ pub async fn online_change_password(State(s): State<Arc<Service>>, Json(b): Json
 }
 
 pub async fn online_unlink(State(s): State<Arc<Service>>, Json(b): Json<Body>) -> Api<Value> {
-    ok(blocking(move || s.online_unlink(b.delete_cloud)).await?)
+    ok(blocking(move || s.online_unlink(b.delete_cloud, b.password.as_deref())).await?)
 }
 
 fn required_field<'a>(v: &'a Option<String>, name: &str) -> Result<&'a str, Error> {

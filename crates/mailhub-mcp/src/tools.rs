@@ -561,7 +561,10 @@ impl MailTools {
                 Ok(fmt::to_text(&json!({ "ok": true, "version": v["version"], "提示": "服务器上的历史版本已清空，新密码生效；其它设备需要重新登录" })))
             }
             "unlink" => {
-                let body = json!({ "delete_cloud": a.delete_cloud.unwrap_or(false) });
+                if a.delete_cloud == Some(true) && a.password.as_deref().unwrap_or("").trim().is_empty() {
+                    return Err(invalid("delete_cloud=true 要带上用户的云端密码（password），服务端会做本人校验"));
+                }
+                let body = json!({ "delete_cloud": a.delete_cloud.unwrap_or(false), "password": a.password });
                 self.hub.post("/online/unlink", Some(&body)).await?;
                 Ok(fmt::to_text(&json!({ "ok": true, "delete_cloud": body["delete_cloud"] })))
             }

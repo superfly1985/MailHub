@@ -261,7 +261,7 @@ mail_contacts { "action": "tag",
 
 ### mail_backup
 
-`action`：`status`（登录和同步状态）| `register`（注册云端账号并开始备份）| `login`（换电脑后在本机登录已有账号）| `logout` | `upload`（立即上传）| `restore`（把服务器备份恢复到本机）| `change_password` | `unlink`（删除云端账号）。
+`action`：`status`（登录和同步状态）| `register`（注册云端账号并开始备份）| `login`（换电脑后在本机登录已有账号）| `logout` | `upload`（立即上传）| `restore`（把服务器备份恢复到本机）| `change_password` | `unlink`（删除云端账号；`delete_cloud=true` 时必须同时传用户的云端 `password`，服务端校验通过才删）。
 
 备份是零知识的：服务器只存密文，密码不出本机。恢复时本机已有的数据按邮箱对账号合并、通讯录取并集，不会覆盖丢失。
 
