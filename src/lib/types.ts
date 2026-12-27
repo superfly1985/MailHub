@@ -126,8 +126,10 @@ export interface MessageSummary {
   downloaded: boolean;
   account_email?: string;
   account_label?: string;
-  /** 发件人在通讯录里的分类标签，不在通讯录就没有 */
+  /** 分类标签：收件=发件人的，已发送=第一个收件人的；对不上就没有 */
   sender_tag?: string;
+  /** 发件人是本机自己的账号（自测件、账号互发），列表上显示「自己」片 */
+  sender_is_self?: boolean;
   folder_name?: string;
   folder_role?: FolderRole;
 }

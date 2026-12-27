@@ -375,14 +375,23 @@ const MessageRow = memo(function MessageRow({
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
           <span className={cn("min-w-0 truncate text-sm", m.unread ? "font-semibold text-fg" : "text-fg-2")}>{who}</span>
-          {/* 发件人的通讯录分类标签：按名固定配色，收件方向才显示 */}
-          {!outgoing && m.sender_tag && (
+          {/* 分类标签：收件标发件人的、已发送标第一个收件人的、自己发的标「自己」 */}
+          {m.sender_tag ? (
             <span
               className={cn("max-w-24 shrink-0 truncate rounded px-1.5 py-px text-xs leading-4", tagColor(m.sender_tag))}
-              title={`发件人标签：${m.sender_tag}`}
+              title={m.sender_tag}
             >
               {m.sender_tag}
             </span>
+          ) : (
+            m.sender_is_self && (
+              <span
+                className="shrink-0 rounded bg-surface-2 px-1.5 py-px text-xs leading-4 text-fg-2 ring-1 ring-inset ring-line"
+                title="本机自己的账号发出"
+              >
+                自己
+              </span>
+            )
           )}
           {showAccount && m.account_label && (
             <span

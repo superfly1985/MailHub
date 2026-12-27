@@ -245,9 +245,13 @@ pub struct MessageSummary {
     pub account_email: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_label: Option<String>,
-    /// 发件人在通讯录里的分类标签（contacts.grp），不在通讯录就是 None
+    /// 发件人在通讯录里的分类标签（contacts.grp），不在通讯录就是 None；
+    /// 已发送的邮件这里是第一个收件人的标签
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sender_tag: Option<String>,
+    /// 发件人是本机自己的账号（自测件、账号互发），列表上显示「自己」片
+    #[serde(default)]
+    pub sender_is_self: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

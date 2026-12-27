@@ -56,7 +56,9 @@ pub struct NewMessage {
 const SUMMARY_COLS: &str = "m.id, m.uid, m.account_id, m.folder_id, m.message_id, m.subject, \
     m.from_name, m.from_email, m.to_addrs, m.cc_addrs, m.date, m.size, m.unread, m.starred, \
     m.draft, m.answered, m.forwarded, m.has_attachments, m.attachment_count, m.snippet, \
-    m.downloaded, a.email, a.label, c.grp, f.display_name, f.role";
+    m.downloaded, a.email, a.label, \
+    CASE WHEN f.role = 'sent' THEN rc.grp WHEN sa.id IS NULL THEN c.grp END, \
+    f.display_name, f.role, sa.id IS NOT NULL";
 
 fn summary_row(r: &Row) -> rusqlite::Result<MessageSummary> {
     let to: String = r.get(8)?;
@@ -88,6 +90,7 @@ fn summary_row(r: &Row) -> rusqlite::Result<MessageSummary> {
         sender_tag: r.get(23)?,
         folder_name: r.get(24)?,
         folder_role: Some(FolderRole::parse(&r.get::<_, String>(25)?)),
+        sender_is_self: r.get(26)?,
     })
 }
 
@@ -373,7 +376,9 @@ impl Store {
             "SELECT {SUMMARY_COLS} FROM messages m \
              JOIN folders f ON f.id = m.folder_id JOIN accounts a ON a.id = m.account_id \
              LEFT JOIN contacts c ON c.email = m.from_email \
-             {where_sql} ORDER BY m.date DESC, m.id DESC LIMIT ? OFFSET ?"
+             LEFT JOIN accounts sa ON lower(sa.email) = lower(m.from_email) \
+             LEFT JOIN contacts rc ON lower(rc.email) = lower(json_extract(m.to_addrs, '$[0].email')) \
+            {where_sql} ORDER BY m.date DESC, m.id DESC LIMIT ? OFFSET ?"
         ))?;
         let rows = stmt
             .query_map(
@@ -397,6 +402,8 @@ impl Store {
                 "SELECT {SUMMARY_COLS} FROM messages m \
                  JOIN folders f ON f.id = m.folder_id JOIN accounts a ON a.id = m.account_id \
                  LEFT JOIN contacts c ON c.email = m.from_email \
+                 LEFT JOIN accounts sa ON lower(sa.email) = lower(m.from_email) \
+                 LEFT JOIN contacts rc ON lower(rc.email) = lower(json_extract(m.to_addrs, '$[0].email')) \
                  WHERE m.id = ?1"
             ),
             params![id],
@@ -414,6 +421,8 @@ impl Store {
                     "SELECT {SUMMARY_COLS} FROM messages m \
                      JOIN folders f ON f.id = m.folder_id JOIN accounts a ON a.id = m.account_id \
                      LEFT JOIN contacts c ON c.email = m.from_email \
+                     LEFT JOIN accounts sa ON lower(sa.email) = lower(m.from_email) \
+                     LEFT JOIN contacts rc ON lower(rc.email) = lower(json_extract(m.to_addrs, '$[0].email')) \
                      WHERE m.id = ?1"
                 ),
                 params![id],
@@ -925,6 +934,59 @@ mod tests {
             .unwrap();
         assert_eq!(total, 1);
         assert_eq!(list[0].folder_id, archive);
+    }
+
+    #[test]
+    // 列表上的分类标签：收件标发件人的、已发送标第一个收件人的、自己发的标不出标签只留 is_self 标志
+    fn sender_tag_follows_contact_and_self() {
+        let (store, _, inbox) = setup();
+        store
+            .upsert_contact(
+                &ContactInput {
+                    id: None,
+                    name: "客户甲".into(),
+                    email: "client@x.com".into(),
+                    note: String::new(),
+                    group: "客户".into(),
+                },
+                "manual",
+            )
+            .unwrap();
+
+        // 收件：发件人在通讯录里有标签
+        let (incoming, _) = store
+            .upsert_message(&msg(inbox, 1, "报价", "Client@X.com", "报价单", 1000))
+            .unwrap();
+        let s = store.get_summary(incoming).unwrap();
+        assert_eq!(s.sender_tag.as_deref(), Some("客户"));
+        assert!(!s.sender_is_self);
+
+        // 自己账号发的（大小写不同也要算）：不给标签，只标 is_self
+        let mut self_sent = msg(inbox, 2, "自测", "Me@163.com", "自己发给自己", 1100);
+        self_sent.from = Addr::new("我", "Me@163.com");
+        let (self_id, _) = store.upsert_message(&self_sent).unwrap();
+        let s = store.get_summary(self_id).unwrap();
+        assert!(s.sender_is_self);
+        assert_eq!(s.sender_tag, None);
+
+        // 已发送：标第一个收件人的标签
+        let sent = store
+            .upsert_folder("a1", "Sent", "已发送", FolderRole::Sent, "/", 1)
+            .unwrap();
+        let mut out = msg(sent, 3, "合同", "me@163.com", "合同见附件", 1200);
+        out.to = vec![Addr::email_only("client@x.com"), Addr::email_only("other@y.com")];
+        let (out_id, _) = store.upsert_message(&out).unwrap();
+        let s = store.get_summary(out_id).unwrap();
+        assert_eq!(s.sender_tag.as_deref(), Some("客户"));
+        assert!(s.sender_is_self);
+
+        // 发件人不在通讯录：无标签
+        let (plain, _) = store
+            .upsert_message(&msg(inbox, 4, "通知", "stranger@z.com", "普通通知", 1300))
+            .unwrap();
+        let s = store.get_summary(plain).unwrap();
+        assert_eq!(s.sender_tag, None);
+        assert!(!s.sender_is_self);
     }
 
     #[test]
