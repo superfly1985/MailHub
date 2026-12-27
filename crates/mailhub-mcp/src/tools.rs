@@ -562,7 +562,7 @@ impl MailTools {
             }
             "unlink" => {
                 if a.delete_cloud == Some(true) && a.password.as_deref().unwrap_or("").trim().is_empty() {
-                    return Err(invalid("delete_cloud=true 要带上用户的云端密码（password），服务端会做本人校验"));
+                    return Err(invalid("delete_cloud=true 要带上用户的云端密码（password），MailHub 会先校验密码再删"));
                 }
                 let body = json!({ "delete_cloud": a.delete_cloud.unwrap_or(false), "password": a.password });
                 self.hub.post("/online/unlink", Some(&body)).await?;
