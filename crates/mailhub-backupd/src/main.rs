@@ -1297,7 +1297,7 @@ async fn admin_version_download(
 }
 
 /// 页面是静态壳，数据全部走 /admin/api/*；不引外部资源，管理员页面也要能离线打开
-const ADMIN_LOGIN_HTML: &str = r#"<!doctype html>
+const ADMIN_LOGIN_HTML: &str = r#"<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -1363,7 +1363,7 @@ document.getElementById("f").addEventListener("submit", async (e) => {
 </html>
 "#;
 
-const ADMIN_CONSOLE_HTML: &str = r#"<!doctype html>
+const ADMIN_CONSOLE_HTML: &str = r#"<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -1682,7 +1682,7 @@ loadStats(); loadAccounts(); loadInvites();
 
 /// MCP 使用文档，给 AI 助手直接抓取用的：不需要登录，纯静态、不引外部资源。
 /// 内容和仓库 docs/MCP.md 保持一致，两边改要同步。
-const DOCS_HTML: &str = r#"<!doctype html>
+const DOCS_HTML: &str = r#"<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
@@ -1884,7 +1884,7 @@ mail_send   { "bcc": ["a@x.com", "b@x.com"], "subject": "通知", "text": "..." 
 const DOCS_MD: &str = include_str!("../../../docs/MCP.md");
 
 /// GET /：产品主页，三个入口（下载/文档/管理），版本徽标和运行状态走 fetch。
-const HOME_HTML: &str = r#"<!doctype html>
+const HOME_HTML: &str = r#"<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -2185,6 +2185,17 @@ mod tests {
         let body = DOCS_HTML.replace("<!-- RELEASE_INFO -->", "MARKER-FILLED");
         assert!(body.contains("MARKER-FILLED"));
         assert!(!body.contains("<!-- RELEASE_INFO -->"), "占位符必须只有一处");
+    }
+
+    #[test]
+    fn docs_page_is_valid_xhtml_skeleton() {
+        // /docs 按 application/xhtml+xml 下发，浏览器用 XML 解析器：doctype 必须大写
+        assert!(DOCS_HTML.trim_start().starts_with("<!DOCTYPE html>"), "doctype 必须是 <!DOCTYPE html>");
+        assert!(!DOCS_HTML.contains("<!doctype"), "不允许小写 doctype");
+        // 其余三个模板统一风格
+        for (name, tpl) in [("admin_login", ADMIN_LOGIN_HTML), ("admin_console", ADMIN_CONSOLE_HTML), ("home", HOME_HTML)] {
+            assert!(tpl.contains("<!DOCTYPE html>"), "{name} 的 doctype 应为大写");
+        }
     }
 
     fn svc(invite_required: bool, invites: &[&str]) -> (Arc<Svc>, tempfile::TempDir) {

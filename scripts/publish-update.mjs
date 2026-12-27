@@ -238,6 +238,7 @@ await check("主源 versions.json 已登记本版本", async () => {
 });
 await check("官网 /docs 页显示本版本和 SHA-256", async () => {
   const html = await fetchText(`https://${SERVER_HOST}/docs`);
+  if (!html.startsWith("<!DOCTYPE html>")) throw new Error("页面不是合法 XHTML 开头（doctype 必须大写，浏览器按 XML 解析会报错）");
   if (!html.includes(`v${version}`)) throw new Error("页面上没有当前版本号（backupd 未部署或没重启？）");
   if (!html.includes(sha256)) throw new Error("页面上没有当前 SHA-256");
 });
