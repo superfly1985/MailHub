@@ -1,4 +1,6 @@
-// 发版发布脚本：版本号对齐 → 构建签名安装包 → 验签 → 上传自家服务器 → 发 GitHub Release。
+// 发版发布脚本：版本号对齐 → 构建签名安装包 → 上传自家服务器（latest.json / versions.json / .sha256）→ 发 GitHub Release → 双发门禁。
+// 签名只用于 Tauri 自动更新协议（latest.json 里的 signature 字段）；接入/安装校验只用 SHA-256。
+// versions.json 从 0.5.4 起逐版登记（版本、日期、SHA-256），/docs 页动态渲染它。
 // 前置：release.py 已经写好 VERSION / CHANGELOG 并打好 tag；签名密钥在本机
 // C:\Users\<用户名>\.apikey\tauri-signing.env（TAURI_SIGNING_PRIVATE_KEY_PATH / TAURI_SIGNING_PRIVATE_KEY_PASSWORD）。
 // 用法：node scripts/publish-update.mjs [--skip-build] [--skip-server] [--skip-github]
@@ -43,6 +45,17 @@ const sh = (cmd, opts = {}) =>
 const die = (msg) => {
   console.error(`✗ ${msg}`);
   process.exit(1);
+};
+
+const fetchJson = async (url, timeoutMs = 20_000) => {
+  const r = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+};
+const fetchText = async (url, timeoutMs = 20_000) => {
+  const r = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.text();
 };
 
 // ---------- 1. 版本号对齐：以 VERSION 为准，同步到 conf / package.json / workspace Cargo ----------
@@ -148,9 +161,28 @@ const ghManifest = mkManifest(`${GH_BASE}/${tag}`);
 if (!skip("server")) {
   const localManifest = path.join(bundleDir, "latest.json");
   fs.writeFileSync(localManifest, serverManifest);
-  sh(`scp -i "${SERVER_KEY}" -P ${SERVER_PORT} "${setup}" "${setupSig}" "${checksumFile}" "${localManifest}" ${SERVER_USER}@${SERVER_HOST}:${SERVER_DIR}/`, { quiet: true });
+  // versions.json：历史版本登记表，从 0.5.4 起逐版追加；/docs 页动态渲染这张表
+  const versionsFile = path.join(bundleDir, "versions.json");
+  let versions;
+  try {
+    versions = await fetchJson(`${SERVER_BASE}/versions.json`);
+    if (!Array.isArray(versions.versions)) throw new Error("格式不对");
+  } catch {
+    versions = { versions: [] };
+  }
+  versions.generated = new Date().toISOString();
+  versions.versions = versions.versions.filter((v) => v.version !== version);
+  versions.versions.push({
+    version,
+    pub_date: pubDate,
+    platforms: { "windows-x86_64": { url: `${SERVER_BASE}/${setupName}`, sha256 } },
+  });
+  fs.writeFileSync(versionsFile, JSON.stringify(versions, null, 2) + "\n");
+  // .sig 不上传：签名已内嵌在 latest.json 的 signature 字段里，单独的 .sig 文件只会
+  // 诱导 Agent 去折腾 minisign（0.5.4 测试报告 P2-3）
+  sh(`scp -i "${SERVER_KEY}" -P ${SERVER_PORT} "${setup}" "${checksumFile}" "${localManifest}" "${versionsFile}" ${SERVER_USER}@${SERVER_HOST}:${SERVER_DIR}/`, { quiet: true });
   sh(`ssh -i "${SERVER_KEY}" -p ${SERVER_PORT} ${SERVER_USER}@${SERVER_HOST} "chmod 644 ${SERVER_DIR}/*"`, { quiet: true });
-  console.log(`已上传 ${SERVER_BASE}/${setupName}、SHA-256 和 latest.json`);
+  console.log(`已上传 ${SERVER_BASE}/${setupName}、SHA-256、latest.json 和 versions.json`);
   console.log(`安装包 SHA-256：${sha256}（latest.json 与 ${path.basename(checksumFile)} 均已登记）`);
 }
 
@@ -165,7 +197,7 @@ if (!skip("github")) {
     fs.writeFileSync(notesFile, notes);
     sh(`gh release create ${tag} --repo ${GH_REPO} --title "MailHub ${tag}" --notes-file "${notesFile}"`);
   }
-  sh(`gh release upload ${tag} "${setup}" "${setupSig}" "${checksumFile}" --clobber --repo ${GH_REPO}`);
+  sh(`gh release upload ${tag} "${setup}" "${checksumFile}" --clobber --repo ${GH_REPO}`);
   // GitHub 兜底源要求 latest.json 在 release 资产里就叫 latest.json
   const latestAsset = path.join(bundleDir, "latest.json");
   fs.writeFileSync(latestAsset, ghManifest);
@@ -173,5 +205,54 @@ if (!skip("github")) {
   console.log(`GitHub Release ${tag} 已就绪（兜底源 ${GH_BASE}/${tag}/${setupName}）`);
 }
 
-console.log(`\n✓ ${version} 发布完成。主源 ${SERVER_BASE}/latest.json，兜底 GitHub Release。`);
+// ---------- 7. 双发门禁：两个渠道 + 官网页面逐项核对，任何一项不对都算没发完 ----------
+// 0.5.4 的教训：/docs 页的版本和哈希是手写的，发版时忘了同步，读页面的 Agent 拿到旧
+// 哈希按规则只能停在核对一步。现在页面由服务端动态生成，这里再机械地验一遍双渠道。
+
+console.log("\n双发门禁：核对主源、官网页面" + (skip("github") ? "" : "与 GitHub 兜底源") + "……");
+const problems = [];
+const check = async (name, fn) => {
+  try {
+    await fn();
+    console.log(`  ✓ ${name}`);
+  } catch (e) {
+    problems.push(`${name}：${e.message}`);
+    console.log(`  ✗ ${name}：${e.message}`);
+  }
+};
+
+await check("主源 latest.json（版本 / SHA-256 / 下载地址）", async () => {
+  const m = await fetchJson(`${SERVER_BASE}/latest.json`);
+  if (m.version !== version) throw new Error(`版本是 ${m.version}，应为 ${version}`);
+  const p = m.platforms?.["windows-x86_64"];
+  if (p?.sha256 !== sha256) throw new Error("SHA-256 与本地构建不一致");
+  if (p?.url !== `${SERVER_BASE}/${setupName}`) throw new Error(`url 应为 ${SERVER_BASE}/${setupName}`);
+});
+await check("主源 .sha256 校验文件", async () => {
+  const t = await fetchText(`${SERVER_BASE}/${setupName}.sha256`);
+  if (!t.trim().startsWith(sha256)) throw new Error("内容与本地构建不一致");
+});
+await check("主源 versions.json 已登记本版本", async () => {
+  const v = await fetchJson(`${SERVER_BASE}/versions.json`);
+  if (!v.versions?.some((x) => x.version === version)) throw new Error("versions 里没有本版本条目");
+});
+await check("官网 /docs 页显示本版本和 SHA-256", async () => {
+  const html = await fetchText(`https://${SERVER_HOST}/docs`);
+  if (!html.includes(`v${version}`)) throw new Error("页面上没有当前版本号（backupd 未部署或没重启？）");
+  if (!html.includes(sha256)) throw new Error("页面上没有当前 SHA-256");
+});
+if (!skip("github")) {
+  await check("GitHub 兜底源 latest.json 与 .sha256", async () => {
+    const gh = await fetchJson(`${GH_BASE}/${tag}/latest.json`);
+    if (gh.version !== version) throw new Error(`GitHub latest.json 版本是 ${gh.version}`);
+    if (gh.platforms?.["windows-x86_64"]?.sha256 !== sha256) throw new Error("GitHub latest.json 的 SHA-256 不一致");
+    const ghSum = await fetchText(`${GH_BASE}/${tag}/${setupName}.sha256`);
+    if (!ghSum.trim().startsWith(sha256)) throw new Error("GitHub .sha256 与本地构建不一致");
+  });
+}
+if (problems.length) {
+  die(`双发门禁未通过（${problems.length} 项）：\n  - ${problems.join("\n  - ")}`);
+}
+
+console.log(`\n✓ ${version} 发布完成，双发门禁全过。主源 ${SERVER_BASE}/latest.json，兜底 GitHub Release。`);
 console.log("  验证：装旧版机器上打开 设置 → 通用 → 更新 → 检查更新。");

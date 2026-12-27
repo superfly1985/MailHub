@@ -752,23 +752,189 @@ fn parse_json(body: &Bytes) -> ApiResult<Value> {
         .map_err(|_| ApiError::config("请求体不是合法的 JSON"))
 }
 
-/// GET /：产品主页。
-async fn home_page() -> Html<&'static str> {
-    Html(HOME_HTML)
+// ---------- 发布信息（/docs 页的版本、SHA-256 与历史版本表） ----------
+// 版本号和哈希以前写死在页面源码里，发版忘了改就和清单脱节（0.5.4 测试报告 P0-1）。
+// 现在页面占位符 <!-- RELEASE_INFO --> 在每次请求时生成：读 /downloads/ 下的
+// latest.json（发版脚本产出）和 versions.json（发版脚本从 0.5.4 起逐版维护）。
+
+/// 下载清单目录：/downloads/ 的静态文件根，latest.json、versions.json 都在这里
+fn downloads_dir() -> PathBuf {
+    std::env::var("MAILHUB_DOWNLOADS_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("/srv/mailhub-downloads"))
+}
+
+fn read_json_file(path: &std::path::Path) -> Option<Value> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+fn file_mtime(path: &std::path::Path) -> Option<u64> {
+    std::fs::metadata(path)
+        .ok()?
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_secs())
+}
+
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// 当前发布信息：(版本, 安装包完整地址, SHA-256)。清单缺字段或读不到时返回 None
+fn current_release() -> Option<(String, String, String)> {
+    let m = read_json_file(&downloads_dir().join("latest.json"))?;
+    let p = m["platforms"]["windows-x86_64"].as_object()?;
+    Some((
+        m["version"].as_str()?.to_string(),
+        p["url"].as_str()?.to_string(),
+        p["sha256"].as_str()?.to_string(),
+    ))
+}
+
+/// 历史版本表行：versions.json 从 0.5.4 起逐版登记，新版本排在前面
+fn history_rows() -> String {
+    let bad = "<tr><td colspan=\"3\">历史版本清单（versions.json）暂不可读，核对以 latest.json 为准</td></tr>";
+    let Some(v) = read_json_file(&downloads_dir().join("versions.json")) else {
+        return bad.to_string();
+    };
+    let Some(items) = v["versions"].as_array() else {
+        return bad.to_string();
+    };
+    let mut rows = String::new();
+    for item in items.iter().rev() {
+        let version = item["version"].as_str().unwrap_or("?");
+        let date = item["pub_date"].as_str().unwrap_or("").get(..10).unwrap_or("").to_string();
+        let p = &item["platforms"]["windows-x86_64"];
+        let url = p["url"].as_str().unwrap_or("#");
+        let sha = p["sha256"].as_str().unwrap_or("");
+        let short = if sha.len() > 20 { &sha[..20] } else { sha };
+        rows.push_str(&format!(
+            "<tr><td><a href=\"{0}\">v{1}</a></td><td>{2}</td><td><code title=\"{3}\">{4}&#8230;</code>（<a href=\"{0}.sha256\">.sha256</a>）</td></tr>\n",
+            html_escape(url),
+            html_escape(version),
+            html_escape(&date),
+            sha,
+            short,
+        ));
+    }
+    rows
+}
+
+/// /docs 页「安装与从零接入」下方的发布信息块：当前版本、双源校验口径、历史版本表
+fn release_info_html() -> String {
+    let head = match current_release() {
+        Some((version, url, sha)) => {
+            let setup = url.rsplit('/').next().unwrap_or("setup.exe");
+            let tag_url = format!("https://github.com/superfly1985/MailHub/releases/tag/v{version}");
+            format!(
+                "<ul>\n\
+                 <li>主下载清单：<a href=\"/downloads/latest.json\">latest.json</a>（本页发布信息实时读它，页面与清单不会脱节）</li>\n\
+                 <li>历史版本与逐版本 SHA-256：<a href=\"/downloads/versions.json\">versions.json</a>（从 0.5.4 起逐版登记）</li>\n\
+                 <li>最新版本 <b>v{0}</b>，安装包 <a href=\"{1}\">{2}</a></li>\n\
+                 <li>安装包 SHA-256：<code>{3}</code>（主站同目录另有独立校验文件 <a href=\"{1}.sha256\">{2}.sha256</a>）</li>\n\
+                 <li>GitHub 兜底源：<a href=\"{4}\">Release v{0}</a>（部分网络访问不了 GitHub，校验不依赖它）</li>\n\
+                 </ul>\n",
+                html_escape(&version),
+                html_escape(&url),
+                html_escape(setup),
+                sha,
+                html_escape(&tag_url),
+            )
+        }
+        None => "<ul>\n<li>暂时读不到发布清单，版本和 SHA-256 以 <a href=\"/downloads/latest.json\">latest.json</a> 为准</li>\n</ul>\n".to_string(),
+    };
+    let history = format!(
+        "<h3>历史版本</h3>\n<table>\n<tr><th>版本</th><th>发布日期</th><th>安装包 SHA-256</th></tr>\n{}</table>\n",
+        history_rows()
+    );
+    head + &history
+}
+
+/// ETag / Last-Modified / Cache-Control：之前文档页没有这些头，中间缓存无法判断新旧
+/// （latest.json 有、文档页没有）。ETag 取响应体哈希，If-None-Match 命中回 304，
+/// Cache-Control: no-cache 让缓存每次回源校验而不是自作主张续命。
+fn etagged_response(
+    req_headers: &axum::http::HeaderMap,
+    content_type: &'static str,
+    body: String,
+    last_modified: Option<u64>,
+) -> Response {
+    let etag = format!("\"{}\"", &sha256_hex(&body)[..16]);
+    let hit = req_headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.contains(&etag))
+        .unwrap_or(false);
+    let mut resp = if hit {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        let mut r = (StatusCode::OK, body).into_response();
+        r.headers_mut().insert(header::CONTENT_TYPE, content_type.parse().unwrap());
+        r
+    };
+    resp.headers_mut().insert(header::ETAG, etag.parse().unwrap());
+    resp.headers_mut().insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
+    if let Some(ts) = last_modified {
+        resp.headers_mut().insert(header::LAST_MODIFIED, http_date(ts).parse().unwrap());
+    }
+    resp
+}
+
+/// RFC 7231 GMT 日期串（"Sat, 27 Dec 2026 05:16:00 GMT"），不引新依赖
+fn http_date(unix: u64) -> String {
+    const WEEKDAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"]; // 1970-01-01 是周四
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let days = (unix / 86_400) as i64;
+    let rem = unix % 86_400;
+    // civil_from_days：UNIX 天数 → 年月日（Howard Hinnant 算法）
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { yoe + era * 400 + 1 } else { yoe + era * 400 };
+    format!(
+        "{}, {:02} {} {} {:02}:{:02}:{:02} GMT",
+        WEEKDAYS[(days % 7) as usize],
+        d,
+        MONTHS[(m - 1) as usize],
+        y,
+        rem / 3_600,
+        rem % 3_600 / 60,
+        rem % 60
+    )
+}
+
+/// GET /：产品主页。静态页（版本号由浏览器端 fetch latest.json 填充）
+async fn home_page(req_headers: axum::http::HeaderMap) -> Response {
+    etagged_response(&req_headers, "text/html; charset=utf-8", HOME_HTML.to_string(), None)
 }
 
 /// GET /docs：公开的 MCP 使用文档，给 AI 助手抓取用，不需要登录。
-async fn docs_page() -> Html<&'static str> {
-    Html(DOCS_HTML)
+/// 发布信息块按请求实时生成；Last-Modified 取 latest.json 的修改时间。
+/// Content-Type 用 application/xhtml+xml 而不是 text/html：网关 nginx 会无条件给
+/// text/html 注入维护探活脚本（sub_filter），一注入就剥 ETag/Last-Modified、
+/// 改成 chunked，条件缓存（304）就失效了；XHTML 不在其注入类型里（模板已按
+/// XHTML 自闭合空元素），浏览器和 AI 读取都不受影响。
+async fn docs_page(req_headers: axum::http::HeaderMap) -> Response {
+    let body = DOCS_HTML.replace("<!-- RELEASE_INFO -->", &release_info_html());
+    let lm = file_mtime(&downloads_dir().join("latest.json"));
+    etagged_response(&req_headers, "application/xhtml+xml; charset=utf-8", body, lm)
 }
 
 /// GET /docs.md：同一份文档的原始 Markdown（编译期直接内嵌仓库 docs/MCP.md），
 /// 给 AI 助手直读，也保证网页和仓库文档至少有一边永远同源。
-async fn docs_markdown() -> impl axum::response::IntoResponse {
-    (
-        [(axum::http::header::CONTENT_TYPE, "text/markdown; charset=utf-8")],
-        DOCS_MD,
-    )
+async fn docs_markdown(req_headers: axum::http::HeaderMap) -> Response {
+    let lm = std::env::current_exe().ok().and_then(|p| file_mtime(&p));
+    etagged_response(&req_headers, "text/markdown; charset=utf-8", DOCS_MD.to_string(), lm)
 }
 
 /// GET /admin：登录了出控制台，没登录出登录页。页面本身不带数据，数据走 /admin/api/*。
@@ -1519,8 +1685,8 @@ loadStats(); loadAccounts(); loadInvites();
 const DOCS_HTML: &str = r#"<!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MailHub MCP 使用说明</title>
 <style>
 :root { color-scheme: light; }
@@ -1561,15 +1727,10 @@ th { background: #eef0f3; }
 <p><strong>数据边界</strong>：MCP 与 MailHub 通过本机回环地址（127.0.0.1）通信。邮件正文和附件不会上传到 MailHub 备份服务器；邮箱同步、取完整正文/附件时会连接邮箱服务器，云端备份会连接备份服务器，保存附件会写入本地文件。邮箱授权码由 MailHub 存进 Windows 凭据管理器，工具返回和日志都不带授权码。发送、标记、删除等操作会同步到邮箱服务器。</p>
 
 <h2>安装与从零接入</h2>
-<p><strong>静默安装是可选项。</strong>Agent 可以在对话中先向用户说明将从官方 HTTPS 下载 MailHub v0.5.3、核对 SHA-256、再以当前用户静默安装（<code>/S</code>，无需管理员；本步不写 MCP 配置），并等待用户明确同意；不要求用户必须自己动手。把页面发给 Agent 不代表用户已授权。用户也可以选择手动下载安装。</p>
-<ul>
-<li>主下载清单：<a href="/downloads/latest.json">latest.json</a></li>
-<li>官方下载页：<a href="/downloads/">downloads</a></li>
-<li>GitHub 官方 Release：<a href="https://github.com/superfly1985/MailHub/releases/tag/v0.5.3">MailHub v0.5.3</a></li>
-<li>安装包 SHA-256：<code>56c7d51896bf92f1884e8056e98ff6d9cecb7b8d3a56f490ed3f1426dd2599e0</code>（GitHub Release 另附 <code>.sha256</code> 文件；核对主站下载包和 GitHub 校验信息）</li>
-</ul>
-<p>Agent 应对比 manifest 中的 <code>platforms["windows-x86_64"].sha256</code>、GitHub Release 的 <code>.sha256</code> 文件与本机 <code>Get-FileHash -Algorithm SHA256</code> 结果；三者一致才可运行安装包。安装后检查 <code>MailHub.exe</code>、<code>bin\mailhub-mcp.exe</code> 和 <code>bin\mailhub-onboard.exe</code> 存在。若缺 WebView2，安装器需从 Microsoft 下载 Runtime。</p>
-<p>安装包未做 Authenticode 发布者签名，Windows 可能提示“未知发布者”；以 SHA-256 核对结果为准。</p>
+<p><strong>静默安装是可选项。</strong>Agent 可以在对话中先向用户说明将从官方 HTTPS 下载 MailHub 最新发布版本、核对 SHA-256、再以当前用户静默安装（<code>/S</code>，无需管理员；本步不写 MCP 配置），并等待用户明确同意；不要求用户必须自己动手。把页面发给 Agent 不代表用户已授权。用户也可以选择手动下载安装。下方发布信息和历史版本由服务端实时读取主站清单生成，不存在网页与清单脱节。</p>
+<!-- RELEASE_INFO -->
+<p>Agent 必须对比主站清单的 <code>platforms["windows-x86_64"].sha256</code> 与本机 <code>Get-FileHash -Algorithm SHA256</code> 结果，一致才可运行安装包；再用主站同目录的 <code>.sha256</code> 校验文件交叉核对一次（建议项）。GitHub 兜底源的核对只在能访问时做，连不上说明原因后继续，不算失败。安装后检查 <code>MailHub.exe</code>、<code>bin\mailhub-mcp.exe</code> 和 <code>bin\mailhub-onboard.exe</code> 存在。若缺 WebView2，安装器需从 Microsoft 下载 Runtime。</p>
+<p>安装包未做 Authenticode 发布者签名，Windows 可能提示“未知发布者”；以 SHA-256 核对结果为准。清单里的 <code>signature</code> 字段和 Release 资产里的 <code>.sig</code> 文件是客户端自动更新协议内部使用的，安装校验用不到，也不要为此安装 minisign 之类的工具。</p>
 <p>目标 AI 助手也必须已安装并至少启动/登录过一次。用 <code>%LOCALAPPDATA%\MailHub\bin\mailhub-onboard.exe</code> 完整路径运行 <code>agents</code> 和 <code>install-and-configure &lt;agent&gt; --dry-run</code>；展示变更并再次取得用户明确同意后，再加 <code>--confirm</code> 写配置。接着按 Agent 专属步骤重启、信任或安装 DSH bundle，再在新会话确认工具列表并做一次只读调用。完整 PowerShell 步骤见 <a href="/docs.md">Markdown 从零接入指南</a>。</p>
 <p>若不使用接入程序，可在 MailHub 的“设置 → MCP 接入”复制配置；各 Agent 配置格式不同，完整示例见 <a href="/docs.md">Markdown 指南</a>。首次 MCP 调用会尝试在后台拉起 MailHub，启动约需最多 30 秒，且本机端口 <code>41965</code> 必须可用。</p>
 
@@ -1705,7 +1866,7 @@ mail_send   { "bcc": ["a@x.com", "b@x.com"], "subject": "通知", "text": "..." 
 <tr><td>DeepSeekHarness</td><td>在 DSH 插件管理里安装 MailHub 生成的 <code>dsh-bundle</code> 文件夹，再重启并新建会话；工具名带 <code>mcp__mailhub__</code> 前缀</td></tr>
 <tr><td>Codex</td><td>完全退出再重开并新建会话；可用 <code>codex mcp list</code> 检查注册</td></tr>
 </table>
-<p><code>verify --live</code> 只能证明配置和 MCP 协议探测通过，不代表 Agent 当前会话已经加载工具。完成上表的激活步骤后，仍需在新会话检查工具列表并做一次只读调用。</p>
+<p><code>verify --live</code> 只能证明配置和 MCP 协议探测通过，不代表 Agent 当前会话已经加载工具。完成上表的激活步骤后，检查工具列表并做一次只读调用：ZCode 通常当前会话即可见（没有再重载会话）；WorkBuddy、DSH、Codex 要按上表新建会话后再查。</p>
 
 <h2>安全与隐私</h2>
 <ul>
@@ -1986,6 +2147,45 @@ fn main() {
 mod tests {
     use super::*;
     use tower::ServiceExt;
+
+    #[test]
+    fn http_date_matches_known_timestamps() {
+        assert_eq!(http_date(0), "Thu, 01 Jan 1970 00:00:00 GMT");
+        // 2026-12-27 05:16:00 UTC（date -u -d @1798348560）
+        assert_eq!(http_date(1798348560), "Sun, 27 Dec 2026 05:16:00 GMT");
+        // 闰年日：2024-02-29 12:00:00 UTC
+        assert_eq!(http_date(1709208000), "Thu, 29 Feb 2024 12:00:00 GMT");
+    }
+
+    #[test]
+    fn release_info_reads_downloads_dir_env() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            tmp.path().join("latest.json"),
+            r#"{"version":"0.5.4","platforms":{"windows-x86_64":{"url":"https://mailhub-backup.meta-qa.cn/downloads/MailHub_0.5.4_x64-setup.exe","sha256":"5d317a81"}}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            tmp.path().join("versions.json"),
+            r#"{"versions":[{"version":"0.5.4","pub_date":"2026-12-27T07:16:00Z","platforms":{"windows-x86_64":{"url":"https://mailhub-backup.meta-qa.cn/downloads/MailHub_0.5.4_x64-setup.exe","sha256":"5d317a81"}}}]}"#,
+        )
+        .unwrap();
+        // SAFETY：测试进程里改环境变量；断言用的值与写入值一致，不依赖其他测试
+        unsafe { std::env::set_var("MAILHUB_DOWNLOADS_DIR", tmp.path()) };
+        let html = release_info_html();
+        assert!(html.contains("v0.5.4"), "当前版本要在页面里：{html}");
+        assert!(html.contains("5d317a81"), "SHA-256 要在页面里：{html}");
+        assert!(html.contains(".sha256"), "校验文件链接要在页面里");
+        assert!(html.contains("2026-12-27"), "发布日期要在历史版本表里");
+        unsafe { std::env::remove_var("MAILHUB_DOWNLOADS_DIR") };
+    }
+
+    #[test]
+    fn docs_page_fills_release_info_marker() {
+        let body = DOCS_HTML.replace("<!-- RELEASE_INFO -->", "MARKER-FILLED");
+        assert!(body.contains("MARKER-FILLED"));
+        assert!(!body.contains("<!-- RELEASE_INFO -->"), "占位符必须只有一处");
+    }
 
     fn svc(invite_required: bool, invites: &[&str]) -> (Arc<Svc>, tempfile::TempDir) {
         let tmp = tempfile::tempdir().unwrap();

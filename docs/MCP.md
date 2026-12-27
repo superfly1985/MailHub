@@ -10,26 +10,41 @@ MailHub 是 Windows 本机邮件客户端。它自带一个 MCP 服务（`mailhu
 
 ### 新电脑：按顺序完成
 
-1. **先向用户申请许可。** Agent 可以直接在当前对话里征求许可，不要求用户必须自己操作。许可请求要说明官方 HTTPS 下载地址、清单版本和 SHA-256、即将执行的当前用户静默安装（`/S`、无需管理员），并说明本步不会改写 MCP 配置。把主下载清单和 GitHub Release 链接一并给用户，等用户明确同意后才下载或安装。把 `/docs` 发给 Agent 本身不算许可；静默安装是可选路径。
+1. **先向用户申请许可。** Agent 可以直接在当前对话里征求许可，不要求用户必须自己操作。许可请求要说明官方 HTTPS 下载地址、清单版本和 SHA-256、即将执行的当前用户静默安装（`/S`、无需管理员），并说明本步不会改写 MCP 配置。等用户明确同意后才下载或安装。把 `/docs` 发给 Agent 本身不算许可；静默安装是可选路径。
 
-   - 主下载清单：<https://mailhub-backup.meta-qa.cn/downloads/latest.json>
-   - 官方 GitHub Releases：<https://github.com/superfly1985/MailHub/releases>
-   - 当前发布版本的 GitHub 校验文件：同一 Release 中的 `MailHub_<版本>_x64-setup.exe.sha256`
+   - 主下载清单：<https://mailhub-backup.meta-qa.cn/downloads/latest.json>（官方源，校验以它为准）
+   - 历史版本与逐版本 SHA-256：<https://mailhub-backup.meta-qa.cn/downloads/versions.json>（从 0.5.4 起逐版登记）
+   - GitHub Releases 是兜底下载源，不是校验环节的硬性前置——GitHub 连不上的网络很常见，不要因为它走不下去
 
-2. **用 Windows 内置工具核对 SHA-256。** 只用这一种校验：manifest 的 `platforms["windows-x86_64"].sha256`、GitHub Release 的 `.sha256` 文件、下载文件的 `Get-FileHash` 三者一致才继续。清单缺少 SHA-256、GitHub 校验文件不可访问或哈希不一致时，停止自动安装并在对话里说明。
+2. **用 Windows 内置工具核对 SHA-256。** 校验只用 SHA-256，口径是「官方源为主」：
+
+   - **必须**：主站清单的 `platforms["windows-x86_64"].sha256` 与本机 `Get-FileHash` 结果一致；
+   - **建议**：再用主站同目录的独立校验文件 `MailHub_<版本>_x64-setup.exe.sha256` 交叉核对一次；
+   - **可选**：GitHub 兜底源的 `.sha256` 只在能访问时核对（给请求设 10 秒超时），连不上就向用户说明并继续，不算失败；核对不一致仍然必须停止。
+
+   清单缺少 SHA-256 或哈希不一致时，停止自动安装并在对话里说明。清单里的 `signature` 字段和 Release 资产里的 `.sig` 文件是客户端自动更新协议内部使用的，安装校验用不到，不要为此安装 minisign 之类的工具。
 
    ```powershell
-   $manifest = Invoke-RestMethod 'https://mailhub-backup.meta-qa.cn/downloads/latest.json'
+   $ProgressPreference = 'SilentlyContinue'   # 不关它 Invoke-WebRequest 下载进度条会拖慢几倍
+   $manifest = Invoke-RestMethod -TimeoutSec 15 'https://mailhub-backup.meta-qa.cn/downloads/latest.json'
    $entry = $manifest.platforms.'windows-x86_64'
    if (-not $entry.url.StartsWith('https://mailhub-backup.meta-qa.cn/downloads/')) { throw '拒绝非官方安装地址' }
    if (-not $entry.sha256) { throw '清单没有 SHA-256，停止安装' }
-   $installer = Join-Path $env:TEMP "MailHub_$($manifest.version)_x64-setup.exe"
-   Invoke-WebRequest -Uri $entry.url -OutFile $installer
-   $checksumUrl = "https://github.com/superfly1985/MailHub/releases/download/v$($manifest.version)/MailHub_$($manifest.version)_x64-setup.exe.sha256"
-   $releaseHash = ((Invoke-RestMethod $checksumUrl) -split '\s+')[0].ToLowerInvariant()
    $manifestHash = $entry.sha256.ToLowerInvariant()
+   $installer = Join-Path $env:TEMP "MailHub_$($manifest.version)_x64-setup.exe"
+   Invoke-WebRequest -TimeoutSec 300 -Uri $entry.url -OutFile $installer
    $fileHash = (Get-FileHash -Algorithm SHA256 $installer).Hash.ToLowerInvariant()
-   if ($releaseHash -ne $manifestHash -or $fileHash -ne $manifestHash) { throw 'SHA-256 不一致，停止安装' }
+   if ($fileHash -ne $manifestHash) { throw '安装包与主站清单 SHA-256 不一致，停止安装' }
+   # 附加核对 1：主站的独立校验文件（同一官方域名下的第二个来源）
+   $siteChecksumUrl = "https://mailhub-backup.meta-qa.cn/downloads/MailHub_$($manifest.version)_x64-setup.exe.sha256"
+   $siteChecksum = ((Invoke-RestMethod -TimeoutSec 15 $siteChecksumUrl) -split '\s+')[0].ToLowerInvariant()
+   # 附加核对 2：GitHub 兜底源；连不上就跳过，不算失败
+   $ghChecksum = $manifestHash
+   try {
+     $ghUrl = "https://github.com/superfly1985/MailHub/releases/download/v$($manifest.version)/MailHub_$($manifest.version)_x64-setup.exe.sha256"
+     $ghChecksum = ((Invoke-RestMethod -TimeoutSec 10 $ghUrl) -split '\s+')[0].ToLowerInvariant()
+   } catch { Write-Warning 'GitHub 兜底源不可达，跳过该项核对（主站核对已足够）' }
+   if ($siteChecksum -ne $manifestHash -or $ghChecksum -ne $manifestHash) { throw '交叉核对不一致，停止安装' }
    $proc = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
    if ($proc.ExitCode -ne 0) { throw "安装器退出码：$($proc.ExitCode)" }
    foreach ($f in @("$env:LOCALAPPDATA\MailHub\MailHub.exe", "$env:LOCALAPPDATA\MailHub\bin\mailhub-mcp.exe", "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe")) {
@@ -40,7 +55,7 @@ MailHub 是 Windows 本机邮件客户端。它自带一个 MCP 服务（`mailhu
 3. **等待安装结束并检查文件。** 默认安装目录是 `%LOCALAPPDATA%\MailHub`；检查 `MailHub.exe`、`bin\mailhub-mcp.exe` 和 `bin\mailhub-onboard.exe` 都存在。若安装到自定义目录，把 `MAILHUB_HOME` 设为包含 `MailHub.exe` 的目录；后续 MCP command 也要用该目录里的 `bin\mailhub-mcp.exe`。
 4. **先准备目标 AI 助手。** 目标 Agent 必须已安装，并至少启动/登录过一次，使它的用户配置或 DSH profile 已创建。否则接入程序会提示找不到配置；先完成 Agent 的首次启动，再继续。接入程序支持 `zcode`、`workbuddy`、`dsh`、`codex`。
 5. **先演练再写入。** 在 PowerShell 里用 exe 的完整路径运行 `agents`，再对目标 Agent 运行 `install-and-configure <agent> --dry-run`。把将要改动的配置展示给用户，取得明确同意后，才用同一命令加 `--confirm`。不使用 bare `mailhub-onboard`，除非用户已把安装目录的 `bin` 加入 PATH。
-6. **完成 Agent 自己的激活步骤。** 按下表重启/信任/安装 DSH bundle；然后在新会话确认工具列表并做一次只读 `mail_accounts` 调用。
+6. **完成 Agent 自己的激活步骤。** 按下表重启/信任/安装 DSH bundle，然后检查工具列表并做一次只读 `mail_accounts` 调用（ZCode 通常当前会话即可见，没有再重载会话；WorkBuddy、DSH、Codex 要新建会话后再查）。
 7. **添加邮箱账号。** MCP 工具可用后，先经用户同意再通过 `mail_account_add` 添加邮箱和授权码。授权码由 MailHub 存进 Windows 凭据管理器；不要放进会话摘要或日志。
 
 PowerShell 命令示例（把 `zcode` 换成 `workbuddy`、`dsh` 或 `codex`）：
@@ -69,7 +84,7 @@ $onboard = "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe"
 }
 ```
 
-MailHub 安装完成后不必手动打开；MCP 首次调用会尝试在后台启动 MailHub，通常最多等待约 30 秒。首次调用需要本机端口 `41965` 可用。工具出现后，按 Agent 对应步骤重新启动/信任，并在新会话里检查工具；只看到配置文件写入或 `verify --live` 成功，不代表当前会话已经加载。
+MailHub 安装完成后不必手动打开；MCP 首次调用会尝试在后台启动 MailHub，通常最多等待约 30 秒。首次调用需要本机端口 `41965` 可用。工具出现后，按 Agent 对应步骤重新启动/信任并检查工具列表（ZCode 当前会话通常即可，其他客户端新建会话）；只看到配置文件写入或 `verify --live` 成功，不代表当前会话已经加载。
 
 **说明**：
 
@@ -267,7 +282,7 @@ $onboard = "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe"
 
 `check` 检查 MailHub/MCP 安装与协议；`diagnose` 输出脱敏诊断；`remove` 先演练、确认后移除接入程序写入的配置。`--no-install-client` 只在接入程序仍能运行、但 MailHub 主程序缺失（例如部分卸载）时阻止自动重装；全新电脑没有 `mailhub-onboard.exe`，不能用此选项来完成首次安装。
 
-`verify --live` 只检查 Agent 配置和 MCP 程序协议层（含只读 `mail_accounts` 调用），不证明 Agent 当前会话已加载工具；完成表中激活步骤后，仍要在会话里检查工具列表并做一次只读调用。ZCode、WorkBuddy、DSH 都显示 `mcp__mailhub__mail_*` 前缀；Codex 的展示名称以它的 MCP 面板为准。
+`verify --live` 只检查 Agent 配置和 MCP 程序协议层（含只读 `mail_accounts` 调用），不证明 Agent 当前会话已加载工具；完成表中激活步骤后，仍要在会话里检查工具列表并做一次只读调用（ZCode 当前会话通常即可，WorkBuddy、DSH、Codex 新建会话后查）。ZCode、WorkBuddy、DSH 都显示 `mcp__mailhub__mail_*` 前缀；Codex 的展示名称以它的 MCP 面板为准。
 
 ## 卸载与清理
 
