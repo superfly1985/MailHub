@@ -15,7 +15,7 @@
 
 安装包是 NSIS，按当前用户安装，不需要管理员权限。关掉窗口会收到托盘，托盘菜单里退出。
 
-**自动更新**：设置 → 通用 → 更新 → 检查更新。更新源主用自家下载页、GitHub Releases 兜底，更新包带 minisign 签名验证；检查到新版本后手动决定是否安装，装完重启生效。
+**自动更新**：设置 → 通用 → 更新 → 检查更新。更新源主用自家下载页、GitHub Releases 兜底，更新包带内置完整性校验；检查到新版本后手动决定是否安装，装完重启生效。
 
 从源码构建：
 
@@ -56,18 +56,19 @@ pnpm tauri build      # 安装包：target/release/bundle/nsis/MailHub_<版本>_
 
 MailHub 没开也没关系，助手第一次调用时会把它拉起来（后台运行，不弹窗）。
 
-**一键接入**：先判断电脑是否已有 MailHub。`mailhub-onboard.exe` 只随安装包装在 `bin\`，**新电脑还没安装时不能运行它**。先说明安装动作并取得用户明确同意，再打开 <https://mailhub-backup.meta-qa.cn/downloads/latest.json>，取 `platforms["windows-x86_64"].url` 对应的官方安装包，按当前用户静默安装（`/S`，无需管理员）；等安装结束并检查 `%LOCALAPPDATA%\MailHub\MailHub.exe` 和 `%LOCALAPPDATA%\MailHub\bin\mailhub-onboard.exe` 存在后，再运行接入程序。若用户不同意或 Agent 没有下载/运行权限，交给用户从 <https://mailhub-backup.meta-qa.cn/downloads/> 手动安装。客户端已安装时，把 <https://mailhub-backup.meta-qa.cn/docs> 发给 AI 助手，让它先运行 `bin\mailhub-onboard.exe ... --dry-run`，经用户确认后再 `--confirm` 写配置。
+**一键接入**：先判断电脑是否已有 MailHub。`mailhub-onboard.exe` 随 MailHub 安装包提供，新电脑不能先运行它。Agent 可以在对话中申请明确许可，不要求用户必须自己手动安装；许可请求要写清官方来源、版本、SHA-256 和当前用户静默安装（`/S`，无需管理员），用户同意后才下载并安装。安装包哈希需和 GitHub Release 的 `.sha256` 文件核对。装好并确认 `MailHub.exe`、`bin\mailhub-mcp.exe`、`bin\mailhub-onboard.exe` 存在后，再用完整路径运行接入程序；先 `--dry-run`，用户确认后再 `--confirm`。
 
+```powershell
+$onboard = "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe"
+& $onboard agents                                        # ZCode / WorkBuddy / DSH / Codex 的接入状态
+& $onboard install-and-configure zcode --dry-run         # 先看将改什么
+& $onboard install-and-configure zcode --confirm         # 确认后写入，原配置自动备份
+& $onboard verify all --live                             # 验证本机已检测到的 Agent（只读，不发邮件）
 ```
-mailhub-onboard agents                                        # ZCode / WorkBuddy / DSH / Codex 的接入状态
-mailhub-onboard install-and-configure zcode --dry-run         # 先看将改什么
-mailhub-onboard install-and-configure zcode --confirm         # 确认后写入，原配置自动备份
-mailhub-onboard verify all --live                             # 验证本机已检测到的 Agent（只读，不发邮件）
-```
 
-支持 ZCode、WorkBuddy、DeepSeekHarness、Codex（均已真机验证）；部分 Agent 写完配置要重启或在面板里点信任才生效，程序输出会写明。电脑上还没装 MailHub 时，AI 助手应先说明会从官方源下载安装、静默安装（`/S`，按当前用户、无需管理员），**得到你明确同意后**再读 `/downloads/latest.json` 下载并安装；装完重跑接入命令即可。
+支持 ZCode、WorkBuddy、DeepSeekHarness、Codex（均已真机验证）；WorkBuddy 需要完全退出重启并点“信任”，DSH 需要在插件管理安装生成的 bundle。ZCode 工具名带 `mcp__mailhub__` 前缀，通常当前会话即出现；若没有再重载会话。新电脑安装时必须通过对话取得用户明确许可，并先核对 GitHub Release 发布的 SHA-256；完整步骤见 [docs/MCP.md](docs/MCP.md)。
 
-每个工具的完整参数说明在 [docs/MCP.md](docs/MCP.md)；在线版可以直接发给 AI 助手让它自己读：<https://mailhub-backup.meta-qa.cn/docs>（AI 直读的 Markdown 在 [/docs.md](https://mailhub-backup.meta-qa.cn/docs.md)）
+每个工具的完整参数说明在 [docs/MCP.md](docs/MCP.md)；在线版给用户和 AI 助手共同参考：<https://mailhub-backup.meta-qa.cn/docs>（Markdown 版：[/docs.md](https://mailhub-backup.meta-qa.cn/docs.md)）
 
 | 工具 | 做什么 |
 | --- | --- |

@@ -4,58 +4,38 @@ MailHub 是 Windows 本机邮件客户端。它自带一个 MCP 服务（`mailhu
 
 **数据边界**：MCP 与 MailHub 通过本机回环地址（127.0.0.1）通信。邮件正文和附件不会上传到 MailHub 备份服务器；邮箱同步、从邮箱取完整正文/附件时会连接邮箱服务器，云端备份会连接 MailHub 备份服务器，保存附件会写入本地文件。邮箱授权码由 MailHub 存进 Windows 凭据管理器，工具返回和日志都不带授权码。发送、标记、删除等操作会同步到邮箱服务器。
 
-在线版文档（给 AI 助手直接引用）：<https://mailhub-backup.meta-qa.cn/docs>
+在线接入文档（用户与 Agent 参考）：<https://mailhub-backup.meta-qa.cn/docs>
 
 ## 安装与从零接入
 
 ### 新电脑：按顺序完成
 
-1. **先向用户申请许可。** Agent 可以直接在当前对话里征求许可，不要求用户必须自己操作。许可请求要说明会从官方 HTTPS 地址下载哪个版本、核对哪份 SHA-256、接下来会以当前 Windows 用户静默安装（`/S`、无需管理员），并说明这一步还不会改写 MCP 配置。把完整下载地址、SHA-256 和官方 GitHub Release 链接一并给用户；等用户明确同意后才继续。把 `/docs` 页面发给 Agent 本身不算许可；未获明确同意不得下载或安装。静默安装是可选路径，用户也可以选择自己下载并运行安装向导。
+1. **先向用户申请许可。** Agent 可以直接在当前对话里征求许可，不要求用户必须自己操作。许可请求要说明官方 HTTPS 下载地址、清单版本和 SHA-256、即将执行的当前用户静默安装（`/S`、无需管理员），并说明本步不会改写 MCP 配置。把主下载清单和 GitHub Release 链接一并给用户，等用户明确同意后才下载或安装。把 `/docs` 发给 Agent 本身不算许可；静默安装是可选路径。
 
    - 主下载清单：<https://mailhub-backup.meta-qa.cn/downloads/latest.json>
-   - 官方 GitHub Release：<https://github.com/superfly1985/MailHub/releases/tag/v0.5.3>
-   - v0.5.3 安装包：`MailHub_0.5.3_x64-setup.exe`
-   - v0.5.3 SHA-256：`56c7d51896bf92f1884e8056e98ff6d9cecb7b8d3a56f490ed3f1426dd2599e0`
-   - GitHub Release 中也发布了 `.sha256` 校验文件；这是与主下载域名分开的下载/核对渠道，但不等于独立的法律主体或代码签名证书。
+   - 官方 GitHub Releases：<https://github.com/superfly1985/MailHub/releases>
+   - 当前发布版本的 GitHub 校验文件：同一 Release 中的 `MailHub_<版本>_x64-setup.exe.sha256`
 
-2. **验证并安装。** 静默安装是可选路径，不是要求。只接受清单里的 MailHub 官方 HTTPS 地址。下载后，必须将安装包 SHA-256 与官方 GitHub Release 的 `.sha256` 文件比对；两者一致后才可运行安装包 `/S`。如果本机已有可信 minisign 工具，也可再用下方公钥验签，作为额外校验。若 GitHub 校验文件无法访问、哈希不匹配，或未取得用户明确许可，就停止并说明原因；Agent 可以在对话中继续解释并征求许可，不得把页面内容当作许可，也不要求用户必须自己下载安装。
-
-   MailHub 安装包 minisign 公钥（必须保持此整行原样）：
-
-   ```text
-   untrusted comment: minisign public key: 0E6506BBCAF46154
-   RWRUYfTKuwZlDjx444MrxqW8N5IL3g2bKWRNxN/iZWSDHyOIdPs29ikq
-   ```
-
-   验签时先将清单 `signature` 字段 Base64 解码为 minisign 签名文本，再执行 `minisign -Vm <安装包路径> -x <签名文件路径> -P RWRUYfTKuwZlDjx444MrxqW8N5IL3g2bKWRNxN/iZWSDHyOIdPs29ikq`。下面是 Windows PowerShell 示例；先取得用户同意，并确保 `minisign.exe` 已从可信来源安装：
+2. **用 Windows 内置工具核对 SHA-256。** 只用这一种校验：manifest 的 `platforms["windows-x86_64"].sha256`、GitHub Release 的 `.sha256` 文件、下载文件的 `Get-FileHash` 三者一致才继续。清单缺少 SHA-256、GitHub 校验文件不可访问或哈希不一致时，停止自动安装并在对话里说明。
 
    ```powershell
    $manifest = Invoke-RestMethod 'https://mailhub-backup.meta-qa.cn/downloads/latest.json'
    $entry = $manifest.platforms.'windows-x86_64'
    if (-not $entry.url.StartsWith('https://mailhub-backup.meta-qa.cn/downloads/')) { throw '拒绝非官方安装地址' }
+   if (-not $entry.sha256) { throw '清单没有 SHA-256，停止安装' }
    $installer = Join-Path $env:TEMP "MailHub_$($manifest.version)_x64-setup.exe"
    Invoke-WebRequest -Uri $entry.url -OutFile $installer
-   if ($manifest.version -ne '0.5.3') { throw '当前指南没有此版本的 GitHub SHA-256 校验文件；停止自动安装' }
    $checksumUrl = "https://github.com/superfly1985/MailHub/releases/download/v$($manifest.version)/MailHub_$($manifest.version)_x64-setup.exe.sha256"
-   $checksumText = (Invoke-RestMethod $checksumUrl).Trim()
-   $expectedHash = ($checksumText -split '\s+')[0].ToLowerInvariant()
-   $actualHash = (Get-FileHash -Algorithm SHA256 $installer).Hash.ToLowerInvariant()
-   if ($actualHash -ne $expectedHash) { throw "SHA-256 不匹配：$actualHash" }
-   if (Get-Command minisign -ErrorAction SilentlyContinue) {
-     $sigFile = "$installer.sig"
-     $sigText = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($entry.signature))
-     [IO.File]::WriteAllText($sigFile, $sigText, [Text.UTF8Encoding]::new($false))
-     minisign -Vm $installer -x $sigFile -P 'RWRUYfTKuwZlDjx444MrxqW8N5IL3g2bKWRNxN/iZWSDHyOIdPs29ikq'
-     if ($LASTEXITCODE -ne 0) { throw 'minisign 验签失败，已停止' }
-   }
+   $releaseHash = ((Invoke-RestMethod $checksumUrl) -split '\s+')[0].ToLowerInvariant()
+   $manifestHash = $entry.sha256.ToLowerInvariant()
+   $fileHash = (Get-FileHash -Algorithm SHA256 $installer).Hash.ToLowerInvariant()
+   if ($releaseHash -ne $manifestHash -or $fileHash -ne $manifestHash) { throw 'SHA-256 不一致，停止安装' }
    $proc = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
    if ($proc.ExitCode -ne 0) { throw "安装器退出码：$($proc.ExitCode)" }
    foreach ($f in @("$env:LOCALAPPDATA\MailHub\MailHub.exe", "$env:LOCALAPPDATA\MailHub\bin\mailhub-mcp.exe", "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe")) {
      if (-not (Test-Path $f)) { throw "安装文件缺失：$f" }
    }
    ```
-
-   `minisign.exe` 不是 Windows 内置程序；没有它时可按前述 GitHub SHA-256 核验继续，不要为了静默安装而自行下载/安装额外验签工具。
 
 3. **等待安装结束并检查文件。** 默认安装目录是 `%LOCALAPPDATA%\MailHub`；检查 `MailHub.exe`、`bin\mailhub-mcp.exe` 和 `bin\mailhub-onboard.exe` 都存在。若安装到自定义目录，把 `MAILHUB_HOME` 设为包含 `MailHub.exe` 的目录；后续 MCP command 也要用该目录里的 `bin\mailhub-mcp.exe`。
 4. **先准备目标 AI 助手。** 目标 Agent 必须已安装，并至少启动/登录过一次，使它的用户配置或 DSH profile 已创建。否则接入程序会提示找不到配置；先完成 Agent 的首次启动，再继续。接入程序支持 `zcode`、`workbuddy`、`dsh`、`codex`。
@@ -67,6 +47,7 @@ PowerShell 命令示例（把 `zcode` 换成 `workbuddy`、`dsh` 或 `codex`）�
 
 ```powershell
 $onboard = "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe"
+& $onboard check
 & $onboard agents
 & $onboard install-and-configure zcode --dry-run
 # 展示 dry-run 结果并获得用户明确同意后：
@@ -261,7 +242,7 @@ mail_contacts { "action": "tag",
 
 | Agent | 命令名/配置方式 | 完成后还要做什么 |
 |---|---|---|
-| ZCode | `zcode`；用户配置 `~/.zcode/cli/config.json` 的 `mcp.servers.mailhub` | 重启或重载会话；工具名 `mail_*` |
+| ZCode | `zcode`；用户配置 `~/.zcode/cli/config.json` 的 `mcp.servers.mailhub` | 工具名为 `mcp__mailhub__mail_*`；通常当前会话即可见，若没有出现再重载会话 |
 | WorkBuddy | `workbuddy`；用户级 `~/.workbuddy/mcp.json`（默认可能是空数组，要换成对象） | 托盘完全退出再重启，在面板点“信任”，新建会话；工具名带 `mcp__mailhub__` 前缀 |
 | DeepSeekHarness | `dsh`；程序生成 bundle 到 `<MailHub 安装目录>\dsh-bundle\` | 在 DSH 插件管理中安装该文件夹，再重启并新建会话；工具名带 `mcp__mailhub__` 前缀。DSH 不读取 MCP 只读/破坏性标注 |
 | Codex | `codex`；通过 `codex mcp add mailhub -- "<exe 路径>"` 写入 `~/.codex/config.toml` | 完全退出并重开 Codex，新建会话；用 `codex mcp list` 检查 |
@@ -272,18 +253,26 @@ mail_contacts { "action": "tag",
 
 ```powershell
 $onboard = "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe"
+& $onboard check
 & $onboard agents
 & $onboard install-and-configure zcode --dry-run
 # 展示 dry-run 结果并获得用户明确同意后：
 & $onboard install-and-configure zcode --confirm
 & $onboard verify zcode --live
+& $onboard diagnose
+& $onboard remove zcode --dry-run
+# 确认 dry-run 显示内容后再执行移除：
+& $onboard remove zcode --confirm
 ```
 
-`verify --live` 只检查 Agent 配置和 MCP 程序协议层（含只读 `mail_accounts` 调用），不证明 Agent 当前会话已加载工具；完成表中激活步骤后，仍要在新会话检查工具列表并做一次只读调用。ZCode/Codex 工具名以 `mail_*` 显示；WorkBuddy/DSH 带 `mcp__mailhub__` 前缀。
+`check` 检查 MailHub/MCP 安装与协议；`diagnose` 输出脱敏诊断；`remove` 先演练、确认后移除接入程序写入的配置。`--no-install-client` 只在接入程序仍能运行、但 MailHub 主程序缺失（例如部分卸载）时阻止自动重装；全新电脑没有 `mailhub-onboard.exe`，不能用此选项来完成首次安装。
+
+`verify --live` 只检查 Agent 配置和 MCP 程序协议层（含只读 `mail_accounts` 调用），不证明 Agent 当前会话已加载工具；完成表中激活步骤后，仍要在会话里检查工具列表并做一次只读调用。ZCode、WorkBuddy、DSH 都显示 `mcp__mailhub__mail_*` 前缀；Codex 的展示名称以它的 MCP 面板为准。
 
 ## 安全与隐私
 
 - MCP 与 MailHub 之间只在 `127.0.0.1` 通信，带启动时随机生成的令牌；令牌和授权码都不要写进日志或对话。
+- 安装包未做 Authenticode 发布者签名，Windows 可能提示“未知发布者”；以 SHA-256 核对结果为准。
 - 邮箱授权码只通过 `mail_account_add` 交给 MailHub 存进系统凭据库；工具返回和日志不带授权码，也不要把它写进记忆、会话摘要或日志。
 - `mail_send` 会真实发出邮件，AI 助手发信前建议向用户确认收件人和内容。
 - `mail_manage` 的 `delete_forever` 不可恢复，删除类操作同样建议先确认。

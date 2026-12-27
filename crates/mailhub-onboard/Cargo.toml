@@ -7,8 +7,7 @@ edition.workspace = true
 serde = { workspace = true }
 serde_json = { version = "1", features = ["preserve_order"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "native-tls"] }
-base64 = "0.22"
-minisign-verify = "0.3.2"
+sha2 = "0.10"
 
 [package.metadata.notes]
 note = "serde_json 开了 preserve_order：改 ZCode 配置时保持原有键序，避免整份文件重排。只单独构建本包时生效。"

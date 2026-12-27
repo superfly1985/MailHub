@@ -1568,7 +1568,8 @@ th { background: #eef0f3; }
 <li>GitHub 官方 Release：<a href="https://github.com/superfly1985/MailHub/releases/tag/v0.5.3">MailHub v0.5.3</a></li>
 <li>安装包 SHA-256：<code>56c7d51896bf92f1884e8056e98ff6d9cecb7b8d3a56f490ed3f1426dd2599e0</code>（GitHub Release 另附 <code>.sha256</code> 文件；核对主站下载包和 GitHub 校验信息）</li>
 </ul>
-<p>只有哈希一致后才可运行安装包；本机已有 minisign 时也可用文档公钥额外验签。安装后检查 <code>MailHub.exe</code>、<code>bin\mailhub-mcp.exe</code> 和 <code>bin\mailhub-onboard.exe</code> 存在。若缺 WebView2，安装器需从 Microsoft 下载 Runtime。</p>
+<p>Agent 应对比 manifest 中的 <code>platforms["windows-x86_64"].sha256</code>、GitHub Release 的 <code>.sha256</code> 文件与本机 <code>Get-FileHash -Algorithm SHA256</code> 结果；三者一致才可运行安装包。安装后检查 <code>MailHub.exe</code>、<code>bin\mailhub-mcp.exe</code> 和 <code>bin\mailhub-onboard.exe</code> 存在。若缺 WebView2，安装器需从 Microsoft 下载 Runtime。</p>
+<p>安装包未做 Authenticode 发布者签名，Windows 可能提示“未知发布者”；以 SHA-256 核对结果为准。</p>
 <p>目标 AI 助手也必须已安装并至少启动/登录过一次。用 <code>%LOCALAPPDATA%\MailHub\bin\mailhub-onboard.exe</code> 完整路径运行 <code>agents</code> 和 <code>install-and-configure &lt;agent&gt; --dry-run</code>；展示变更并再次取得用户明确同意后，再加 <code>--confirm</code> 写配置。接着按 Agent 专属步骤重启、信任或安装 DSH bundle，再在新会话确认工具列表并做一次只读调用。完整 PowerShell 步骤见 <a href="/docs.md">Markdown 从零接入指南</a>。</p>
 <p>若不使用接入程序，可在 MailHub 的“设置 → MCP 接入”复制配置；各 Agent 配置格式不同，完整示例见 <a href="/docs.md">Markdown 指南</a>。首次 MCP 调用会尝试在后台拉起 MailHub，启动约需最多 30 秒，且本机端口 <code>41965</code> 必须可用。</p>
 
@@ -1696,10 +1697,10 @@ mail_send   { "bcc": ["a@x.com", "b@x.com"], "subject": "通知", "text": "..." 
 <p>备份是零知识的：服务器只存密文，密码不出本机。恢复时本机已有的数据按邮箱对账号合并、通讯录取并集，不会覆盖丢失。</p>
 
 <h2>按 Agent 接入</h2>
-<p>干净电脑的逐步安装流程、PowerShell 命令、签名校验和完整配置格式以 <a href="/docs.md">docs/MCP.md（Markdown 版）</a>为准。本页 HTML 是概览，避免在这里维护第二套易过期的安装命令。</p>
+<p>干净电脑的逐步安装流程、PowerShell 命令、签名校验和完整配置格式以 <a href="/docs.md">在线 Markdown 指南（/docs.md）</a>为准。本页 HTML 是概览，避免在这里维护第二套易过期的安装命令。</p>
 <table>
 <tr><th>Agent</th><th>接入后的激活步骤</th></tr>
-<tr><td>ZCode</td><td>重启或重载会话；工具名 <code>mail_*</code></td></tr>
+<tr><td>ZCode</td><td>工具通常在当前会话出现；若没有再重载会话；工具名带 <code>mcp__mailhub__</code> 前缀</td></tr>
 <tr><td>WorkBuddy</td><td>托盘完全退出再重启，面板里点“信任”，新建会话；工具名带 <code>mcp__mailhub__</code> 前缀</td></tr>
 <tr><td>DeepSeekHarness</td><td>在 DSH 插件管理里安装 MailHub 生成的 <code>dsh-bundle</code> 文件夹，再重启并新建会话；工具名带 <code>mcp__mailhub__</code> 前缀</td></tr>
 <tr><td>Codex</td><td>完全退出再重开并新建会话；可用 <code>codex mcp list</code> 检查注册</td></tr>

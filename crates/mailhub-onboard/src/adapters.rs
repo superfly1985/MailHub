@@ -147,7 +147,7 @@ fn zcode_report(install: &MailHubInstall) -> Report {
     }
     let skill_dir = skill::zcode_skill_dir(&home);
     let skill = Some(skill::is_installed(&skill_dir));
-    Report { agent: "ZCode", detected, detail, config_path: cfg.is_file().then_some(cfg), entry, skill, notes: vec!["重启或重载会话后工具生效".into()] }
+    Report { agent: "ZCode", detected, detail, config_path: cfg.is_file().then_some(cfg), entry, skill, notes: vec!["工具通常会在当前会话出现；若未出现，再重载会话或重启 ZCode".into()] }
 }
 
 fn workbuddy_report(install: &MailHubInstall) -> Report {
@@ -312,22 +312,28 @@ fn entry_json(install: &MailHubInstall) -> Value {
     json!({ "type": "stdio", "command": install.mcp_exe.display().to_string() })
 }
 
+fn zcode_servers(root: &mut Value) -> Result<&mut Map<String, Value>, String> {
+    let root = root
+        .as_object_mut()
+        .ok_or_else(|| "ZCode config.json 根节点不是对象，请手动检查配置".to_string())?;
+    let mcp = root
+        .entry("mcp".to_string())
+        .or_insert_with(|| Value::Object(Map::new()))
+        .as_object_mut()
+        .ok_or_else(|| "ZCode config.json 的 mcp 不是对象，请手动检查配置".to_string())?;
+    mcp.entry("servers".to_string())
+        .or_insert_with(|| Value::Object(Map::new()))
+        .as_object_mut()
+        .ok_or_else(|| "ZCode config.json 的 mcp.servers 不是对象，请手动检查配置".to_string())
+}
+
 fn apply_zcode(install: &MailHubInstall, dry_run: bool, with_skill: bool) -> Result<ApplyOutcome, String> {
     let cfg = home_dir().join(".zcode").join("cli").join("config.json");
     if !cfg.is_file() {
         return Err(format!("未检测到 ZCode 用户配置（{}）。请先安装并运行过 ZCode", cfg.display()));
     }
     let mut root = read_json(&cfg)?;
-    let servers = root
-        .get_mut("mcp")
-        .ok_or_else(|| format!("{} 的结构里没有 mcp 一层，请手动加：mcp.servers.mailhub", cfg.display()))?
-        .as_object_mut()
-        .ok_or_else(|| format!("{} 的 mcp 不是对象，请手动配置", cfg.display()))?;
-    let servers = servers
-        .entry("servers".to_string())
-        .or_insert_with(|| Value::Object(Map::new()))
-        .as_object_mut()
-        .ok_or_else(|| format!("{} 的 mcp.servers 不是对象，请手动配置", cfg.display()))?;
+    let servers = zcode_servers(&mut root)?;
 
     let mut lines = Vec::new();
     let wanted = entry_json(install);
@@ -350,7 +356,7 @@ fn apply_zcode(install: &MailHubInstall, dry_run: bool, with_skill: bool) -> Res
     if !dry_run && with_skill {
         skill::install(&skill_dir)?;
     }
-    lines.push("生效：重启或重载 ZCode 会话".to_string());
+    lines.push("生效：若当前 ZCode 会话未出现工具，再重载会话或重启 ZCode".to_string());
     Ok(ApplyOutcome { lines })
 }
 
@@ -565,7 +571,7 @@ pub fn remove(agent: Agent, dry_run: bool) -> Result<Vec<String>, String> {
                 dry_run,
             )?;
             lines.extend(remove_skill(skill::zcode_skill_dir(&home_dir()), dry_run));
-            lines.push("生效：重启或重载 ZCode 会话".to_string());
+            lines.push("生效：若当前 ZCode 会话未出现工具，再重载会话或重启 ZCode".to_string());
             Ok(lines)
         }
         Agent::WorkBuddy => {
@@ -771,6 +777,30 @@ mod tests {
     fn empty_default_array_is_the_only_convertible_shape() {
         let v: Value = serde_json::from_str(r#"{"mcpServers": []}"#).unwrap();
         assert!(v["mcpServers"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn zcode_config_creates_missing_mcp_and_servers_without_dropping_plugins() {
+        let mut root: Value = serde_json::from_str(r#"{"plugins":{"example":{"enabled":true}}}"#).unwrap();
+        let servers = zcode_servers(&mut root).unwrap();
+        servers.insert("other".to_string(), json!({ "command": "other.exe" }));
+
+        assert_eq!(root["plugins"]["example"]["enabled"], true);
+        assert_eq!(root["mcp"]["servers"]["other"]["command"], "other.exe");
+    }
+
+    #[test]
+    fn zcode_config_preserves_existing_mcp_servers() {
+        let mut root: Value = serde_json::from_str(
+            r#"{"plugins":{"example":true},"mcp":{"servers":{"existing":{"command":"existing.exe"}}}}"#,
+        )
+        .unwrap();
+        let servers = zcode_servers(&mut root).unwrap();
+        servers.insert("mailhub".to_string(), json!({ "command": "mailhub-mcp.exe" }));
+
+        assert_eq!(root["mcp"]["servers"]["existing"]["command"], "existing.exe");
+        assert_eq!(root["mcp"]["servers"]["mailhub"]["command"], "mailhub-mcp.exe");
+        assert_eq!(root["plugins"]["example"], true);
     }
 
     #[test]

@@ -1,12 +1,12 @@
 # 支持的 Agent 与本机已验证的接入方式
 
-四个首发目标都已在本机真机验证过（2026-12-27，mailhub-mcp 0.4.1，13 个工具）。接入程序按同样的方式生成配置，`command` 一律按本机实际安装位置生成。
+四个首发目标都已在本机真机验证过（2026-12-27，MailHub 0.5.3，13 个工具）。接入程序按同样的方式生成配置，`command` 一律按本机实际安装位置生成。
 
 ## ZCode
 
 - 配置：`~/.zcode/cli/config.json` → `mcp.servers.mailhub = {"type": "stdio", "command": "<exe 路径>"}`。
 - Skill 目录：`~/.zcode/skills/mailhub/`（没有该目录但存在 `~/.agents/skills/` 时装到后者）。
-- 生效：重启或重载会话；工具名 `mail_*`。
+- 生效：工具通常会在当前会话出现；若没有，再重载会话。工具名带 `mcp__mailhub__` 前缀。
 
 ## WorkBuddy（5.13.2 实测）
 

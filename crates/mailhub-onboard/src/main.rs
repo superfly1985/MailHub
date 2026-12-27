@@ -78,7 +78,7 @@ fn print_help() {
          \x20 mailhub-onboard agents                             看四个首发 Agent 的接入状态\n\
          \x20 mailhub-onboard install-and-configure <agent>      接入指定 Agent（zcode / workbuddy / codex / dsh）\n\
          \x20     先用 --dry-run 看变更清单，用户确认后加 --confirm 执行\n\
-         \x20     --no-skill 不装接入 Skill；--no-install-client MailHub 没装时不自动下载安装包\n\
+         \x20     --no-skill 不装接入 Skill；--no-install-client 仅阻止残留接入程序重装缺失的 MailHub\n\
          \x20 mailhub-onboard verify <agent|all> [--live]        验证 MCP 程序和配置；--live 额外做一次只读调用\n\
          \x20 mailhub-onboard remove <agent> [--confirm]         移除本程序添加的 mailhub 配置（先备份）\n\
          \x20 mailhub-onboard diagnose                           输出脱敏的诊断信息\n\
@@ -171,10 +171,10 @@ fn cmd_install(
                 .get("windows-x86_64")
                 .ok_or_else(|| CmdError::Failed("版本信息里没有 windows-x86_64 的安装包".to_string()))?;
             println!("将执行（未写入任何文件）：");
-            println!("  下载并校验官方安装包（版本 {}）后启动安装向导", manifest.version);
+            println!("  下载并核对 SHA-256（版本 {}）后静默安装（/S）", manifest.version);
             println!("  来源：{}", platform.url);
-            println!("  校验：内置 minisign 公钥验证安装包签名");
-            println!("\n确认没问题后，加 --confirm 重新运行本命令。装完向导再重新运行本命令继续配置。");
+            println!("  校验：安装包 SHA-256 与官方清单比对");
+            println!("\n确认没问题后，加 --confirm 重新运行本命令。装完再重新运行本命令继续配置。");
             return Ok(());
         }
         let manifest = dl::latest()?;
@@ -182,8 +182,23 @@ fn cmd_install(
             .platforms
             .get("windows-x86_64")
             .ok_or_else(|| CmdError::Failed("版本信息里没有 windows-x86_64 的安装包".to_string()))?;
-        let path = dl::download_and_launch(&platform.url, &platform.signature, &manifest.version, &install.home)?;
-        println!("安装包已下载、验签、安装并校验：{}", path.display());
+        let path = dl::download_verified(&platform.url, platform.sha256.as_deref(), &manifest.version)?;
+        let status = std::process::Command::new(&path)
+            .arg("/S")
+            .status()
+            .map_err(|e| format!("启动安装程序失败: {e}"))?;
+        if !status.success() {
+            return Err(format!("安装程序失败，退出状态：{status}").into());
+        }
+        for name in ["MailHub.exe", "bin/mailhub-mcp.exe", "bin/mailhub-onboard.exe"] {
+            if !install.home.join(name).is_file() {
+                return Err(format!(
+                    "安装已结束，但找不到 {}；请检查安装结果",
+                    install.home.join(name).display()
+                ).into());
+            }
+        }
+        println!("安装包已下载、SHA-256 核对通过并安装完成。");
         println!("接下来重跑本命令继续配置当前 Agent。");
         return Ok(());
     }

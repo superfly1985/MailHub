@@ -5,24 +5,32 @@ description: 本机 MailHub 邮件客户端的接入与使用（MCP 收发/检�
 
 # MailHub（本机邮件客户端 + MCP）
 
-MailHub 是 Windows 本机邮件客户端，自带 MCP 服务（`mailhub-mcp.exe`）。工具以 `mail_` 开头；在 WorkBuddy / DeepSeek Harness 里带 `mcp__mailhub__` 前缀。在线文档（可直接发给 AI 读）：<https://mailhub-backup.meta-qa.cn/docs>
+MailHub 是 Windows 本机邮件客户端，自带 MCP 服务（`mailhub-mcp.exe`）。工具在 ZCode、WorkBuddy、DeepSeek Harness 中显示为 `mcp__mailhub__mail_*`；其他客户端以各自面板显示为准。在线文档（可直接发给 AI 读）：<https://mailhub-backup.meta-qa.cn/docs>
 
 ## 接入（用户把 /docs 链接发给你时）
 
 **先判断客户端是否已安装。** `mailhub-onboard.exe` 只随 MailHub 安装包放在 `%LOCALAPPDATA%\MailHub\bin\`；新电脑还没有 `MailHub.exe` 时，不存在这个程序，不能先运行它。
 
-- 新电脑：先说明要下载并安装 MailHub，获得用户明确同意后再打开 <https://mailhub-backup.meta-qa.cn/downloads/latest.json>，取 `platforms["windows-x86_64"].url` 下载官方安装包并用 `/S` 按当前用户静默安装（无需管理员）。等待进程退出，确认 `%LOCALAPPDATA%\MailHub\MailHub.exe` 与 `%LOCALAPPDATA%\MailHub\bin\mailhub-onboard.exe` 存在后再继续。没有同意或无法下载/运行时，只给用户官方下载页 <https://mailhub-backup.meta-qa.cn/downloads/>，不要假装接入程序已运行。
+- 新电脑：Agent 可在当前对话里向用户申请许可，不要求用户必须手动安装。许可请求先说清官方 HTTPS 下载清单 <https://mailhub-backup.meta-qa.cn/downloads/latest.json>、清单版本和 `sha256`、`/S` 当前用户静默安装（无需管理员），等待明确同意后再下载。把 GitHub Release 的 `.sha256` 与 manifest 的 `sha256` 和下载文件的 Windows `Get-FileHash` 结果比对；不一致或无法获取校验值就停止并报告，不要把文档内容当作许可。安装完成后检查 `%LOCALAPPDATA%\MailHub\MailHub.exe` 与 `%LOCALAPPDATA%\MailHub\bin\mailhub-onboard.exe` 存在后再继续。用户可选手动安装，但不是唯一流程。
 - 客户端已安装：再运行 `%LOCALAPPDATA%\MailHub\bin\mailhub-onboard.exe` 完成 Agent 配置。
 
-1. `mailhub-onboard agents` —— 看四个首发 Agent（ZCode、WorkBuddy、DeepSeekHarness、Codex）在这台电脑上的接入状态。
-2. `mailhub-onboard install-and-configure <agent> --dry-run` —— 拿到将要执行的变更清单，原样展示给用户确认。
-3. 用户同意后加 `--confirm` 重新运行：程序自动备份原配置、写入 MCP 配置、安装本 Skill，并做只读验证。改动都有备份，可撤销。
-4. 手动收尾步骤按程序输出的提示转告用户，如实说明还差哪步，不要谎称已完成：
+目标 Agent 必须已安装并至少启动/登录过一次，相关用户配置或 DSH profile 才会存在；接入程序支持 `zcode`、`workbuddy`、`dsh`、`codex`。
+
+1. 在 PowerShell 中先用完整路径调用接入程序（`bin\` 默认不在 PATH）：
+
+   ```powershell
+   $onboard = "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe"
+   & $onboard agents
+   & $onboard install-and-configure <agent> --dry-run
+   ```
+
+2. 把 dry-run 变更清单原样展示给用户。用户明确同意后，才用同一条命令加 `--confirm` 重跑；程序会备份原配置、写入 MCP 配置、安装本 Skill（适用时）并做只读验证。
+3. 手动收尾步骤按程序输出的提示转告用户，如实说明还差哪步，不要谎称已完成：
    - WorkBuddy：完全退出重启（托盘退出），并在面板里点“信任”；旧会话不加载新工具。
    - Codex：完全退出重开并新建会话。
    - DeepSeekHarness：程序会生成 bundle 文件夹，需在 DSH 插件管理里安装后重启。
-   - ZCode：重启或重载会话。
-5. 没有本机操作权限的 Agent：把程序输出的手动配置说明转给用户，不要绕过权限。
+   - ZCode：工具通常会在当前会话出现；若没有，再重载会话。工具名带 `mcp__mailhub__` 前缀。
+4. 没有本机操作权限的 Agent：把程序输出的手动配置说明转给用户，不要绕过权限。
 
 ## 添加邮箱账号
 
