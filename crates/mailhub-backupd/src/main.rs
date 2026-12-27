@@ -1298,7 +1298,7 @@ async fn admin_version_download(
 
 /// 页面是静态壳，数据全部走 /admin/api/*；不引外部资源，管理员页面也要能离线打开
 const ADMIN_LOGIN_HTML: &str = r#"<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" xmlns="http://www.w3.org/1999/xhtml">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1364,7 +1364,7 @@ document.getElementById("f").addEventListener("submit", async (e) => {
 "#;
 
 const ADMIN_CONSOLE_HTML: &str = r#"<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" xmlns="http://www.w3.org/1999/xhtml">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1683,7 +1683,7 @@ loadStats(); loadAccounts(); loadInvites();
 /// MCP 使用文档，给 AI 助手直接抓取用的：不需要登录，纯静态、不引外部资源。
 /// 内容和仓库 docs/MCP.md 保持一致，两边改要同步。
 const DOCS_HTML: &str = r#"<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" xmlns="http://www.w3.org/1999/xhtml">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -1885,7 +1885,7 @@ const DOCS_MD: &str = include_str!("../../../docs/MCP.md");
 
 /// GET /：产品主页，三个入口（下载/文档/管理），版本徽标和运行状态走 fetch。
 const HOME_HTML: &str = r#"<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" xmlns="http://www.w3.org/1999/xhtml">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -2189,12 +2189,15 @@ mod tests {
 
     #[test]
     fn docs_page_is_valid_xhtml_skeleton() {
-        // /docs 按 application/xhtml+xml 下发，浏览器用 XML 解析器：doctype 必须大写
+        // /docs 按 application/xhtml+xml 下发，浏览器用 XML 解析器：doctype 必须大写，
+        // 根元素必须带 xhtml 命名空间（否则浏览器不渲染成网页，整页显示 XML 节点树）
         assert!(DOCS_HTML.trim_start().starts_with("<!DOCTYPE html>"), "doctype 必须是 <!DOCTYPE html>");
         assert!(!DOCS_HTML.contains("<!doctype"), "不允许小写 doctype");
+        const XHTML_ROOT: &str = "<html lang=\"zh-CN\" xmlns=\"http://www.w3.org/1999/xhtml\">";
+        assert!(DOCS_HTML.contains(XHTML_ROOT), "docs 根元素应带 xhtml 命名空间");
         // 其余三个模板统一风格
         for (name, tpl) in [("admin_login", ADMIN_LOGIN_HTML), ("admin_console", ADMIN_CONSOLE_HTML), ("home", HOME_HTML)] {
-            assert!(tpl.contains("<!DOCTYPE html>"), "{name} 的 doctype 应为大写");
+            assert!(tpl.contains(XHTML_ROOT), "{name} 根元素应带 xhtml 命名空间");
         }
     }
 
