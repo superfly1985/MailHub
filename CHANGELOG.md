@@ -2,6 +2,13 @@
 
 本文件记录用户可见更新，格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.5.5] - 2026-12-27
+
+### Fixed
+
+- 卸载收尾清理凭据/注册表，用户数据默认保留并告知位置
+- /docs 动态发布信息+缓存头，官方源为主的校验口径，双发门禁
+
 ## [0.5.4] - 2026-12-27
 
 ### Fixed
