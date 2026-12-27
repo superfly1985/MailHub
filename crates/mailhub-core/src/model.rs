@@ -245,6 +245,9 @@ pub struct MessageSummary {
     pub account_email: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_label: Option<String>,
+    /// 发件人在通讯录里的分类标签（contacts.grp），不在通讯录就是 None
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_tag: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

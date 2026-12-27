@@ -185,7 +185,23 @@ mod tests {
         let sent = store
             .upsert_folder("a1", "&XfJT0ZAB-", "已发送", FolderRole::Sent, "/", 1)
             .unwrap();
-        let t = now() - 3600;
+        // 分桶按本地日期。原来固定 now()-3600，刚过午夜的第一小时会落到昨天，
+        // per_day[6] 断言就挂（2026-12-28 凌晨真实踩过）。落点改今天正午；
+        // 凌晨正午还没到就直接用当前时刻，保证既在今天又不超出统计上限。
+        let now_ts = now();
+        let noon = chrono::Local
+            .from_local_datetime(
+                &chrono::Local::now()
+                    .date_naive()
+                    .and_hms_opt(12, 0, 0)
+                    .unwrap(),
+            )
+            .single()
+            .map(|dt| dt.timestamp());
+        let t = match noon {
+            Some(v) if v <= now_ts => v,
+            _ => now_ts,
+        };
         for (folder, from, unread, att) in [
             (inbox, "a@x.com", true, true),
             (inbox, "a@x.com", false, false),

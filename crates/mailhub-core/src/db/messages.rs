@@ -56,7 +56,7 @@ pub struct NewMessage {
 const SUMMARY_COLS: &str = "m.id, m.uid, m.account_id, m.folder_id, m.message_id, m.subject, \
     m.from_name, m.from_email, m.to_addrs, m.cc_addrs, m.date, m.size, m.unread, m.starred, \
     m.draft, m.answered, m.forwarded, m.has_attachments, m.attachment_count, m.snippet, \
-    m.downloaded, a.email, a.label, f.display_name, f.role";
+    m.downloaded, a.email, a.label, c.grp, f.display_name, f.role";
 
 fn summary_row(r: &Row) -> rusqlite::Result<MessageSummary> {
     let to: String = r.get(8)?;
@@ -85,8 +85,9 @@ fn summary_row(r: &Row) -> rusqlite::Result<MessageSummary> {
         downloaded: r.get(20)?,
         account_email: r.get(21)?,
         account_label: r.get(22)?,
-        folder_name: r.get(23)?,
-        folder_role: Some(FolderRole::parse(&r.get::<_, String>(24)?)),
+        sender_tag: r.get(23)?,
+        folder_name: r.get(24)?,
+        folder_role: Some(FolderRole::parse(&r.get::<_, String>(25)?)),
     })
 }
 
@@ -371,6 +372,7 @@ impl Store {
         let mut stmt = conn.prepare(&format!(
             "SELECT {SUMMARY_COLS} FROM messages m \
              JOIN folders f ON f.id = m.folder_id JOIN accounts a ON a.id = m.account_id \
+             LEFT JOIN contacts c ON c.email = m.from_email \
              {where_sql} ORDER BY m.date DESC, m.id DESC LIMIT ? OFFSET ?"
         ))?;
         let rows = stmt
@@ -394,6 +396,7 @@ impl Store {
             &format!(
                 "SELECT {SUMMARY_COLS} FROM messages m \
                  JOIN folders f ON f.id = m.folder_id JOIN accounts a ON a.id = m.account_id \
+                 LEFT JOIN contacts c ON c.email = m.from_email \
                  WHERE m.id = ?1"
             ),
             params![id],
@@ -410,6 +413,7 @@ impl Store {
                 &format!(
                     "SELECT {SUMMARY_COLS} FROM messages m \
                      JOIN folders f ON f.id = m.folder_id JOIN accounts a ON a.id = m.account_id \
+                     LEFT JOIN contacts c ON c.email = m.from_email \
                      WHERE m.id = ?1"
                 ),
                 params![id],

@@ -26,6 +26,7 @@ import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { Button, EmptyState, Spinner } from "./ui";
 import { cn } from "../lib/cn";
 import { folderDisplayName, fmtDate, fmtRelative } from "../lib/format";
+import { tagColor } from "../lib/tags";
 import { api } from "../lib/api";
 import { downloadAllAttachments } from "../lib/download";
 import { forwardPrefill, replyAllPrefill, replyPrefill } from "../lib/composePrefill";
@@ -372,10 +373,22 @@ const MessageRow = memo(function MessageRow({
       <Avatar name={who} email={whoEmail} size={36} className="mt-1.5" />
 
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <span className={cn("min-w-0 truncate text-sm", m.unread ? "font-semibold text-fg" : "text-fg-2")}>{who}</span>
+          {/* 发件人的通讯录分类标签：按名固定配色，收件方向才显示 */}
+          {!outgoing && m.sender_tag && (
+            <span
+              className={cn("max-w-24 shrink-0 truncate rounded px-1.5 py-px text-xs leading-4", tagColor(m.sender_tag))}
+              title={`发件人标签：${m.sender_tag}`}
+            >
+              {m.sender_tag}
+            </span>
+          )}
           {showAccount && m.account_label && (
-            <span className="max-w-28 shrink-0 truncate rounded bg-surface-2 px-1.5 py-px text-[0.786rem] text-fg-3" title={m.account_email}>
+            <span
+              className="max-w-28 shrink-0 truncate rounded bg-surface-2 px-1.5 py-px text-xs leading-4 text-fg-2 ring-1 ring-inset ring-line"
+              title={m.account_email}
+            >
               {m.account_label}
             </span>
           )}

@@ -946,32 +946,59 @@ function CloudAccountSection() {
   const fail = status.fail_count > 0 && status.last_error;
   return (
     <Section title="云端账号">
-      <div className="space-y-2 rounded-lg border border-line bg-surface p-3 text-[0.929rem]">
+      <div className="space-y-3 rounded-lg border border-line bg-surface p-3.5">
+        {/* 头部：用户名 + 状态胶囊；服务器地址单独一行小字，不再把状态顶跑 */}
         <div className="flex items-center gap-2">
           {status.reachable === true ? (
-            <ShieldCheck className="h-4 w-4 text-success" />
-          ) : status.reachable === false ? (
-            <CloudOff className="h-4 w-4 text-danger" />
+            <ShieldCheck className="h-4.5 w-4.5 shrink-0 text-success" />
           ) : (
-            <CloudOff className="h-4 w-4 text-fg-3" />
+            <CloudOff className={cn("h-4.5 w-4.5 shrink-0", status.reachable === false ? "text-danger" : "text-fg-3")} />
           )}
-          <span className="font-medium">{status.username}</span>
-          <span className="select-text min-w-0 flex-1 truncate text-fg-3" title={status.server}>
-            {status.server}
-          </span>
-          <span className={cn("shrink-0 text-xs", status.reachable === true ? "text-success" : status.reachable === false ? "text-danger" : "text-fg-3")}>
+          <span className="text-sm font-medium">{status.username}</span>
+          <span
+            className={cn(
+              "ml-auto flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs",
+              status.reachable === true && "bg-success/10 text-success",
+              status.reachable === false && "bg-danger/10 text-danger",
+              status.reachable !== true && status.reachable !== false && "bg-surface-2 text-fg-3",
+            )}
+          >
+            <span
+              className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                status.reachable === true ? "bg-success" : status.reachable === false ? "bg-danger" : "bg-fg-3",
+              )}
+            />
             {status.reachable === true ? "服务器正常" : status.reachable === false ? "服务器连不上" : "未探测"}
           </span>
         </div>
-        <div className="flex flex-wrap gap-x-4 gap-y-1 text-fg-2">
-          <span>上次上传 {status.last_upload_at > 0 ? fmtRelative(status.last_upload_at) : "还没有"}</span>
-          {status.last_version > 0 && (
-            <span>
-              云端 v{status.last_version} · {fmtBytes(status.last_bytes)}
-            </span>
+        <div className="select-text truncate text-xs text-fg-3" title={status.server}>
+          {status.server}
+        </div>
+
+        {/* 信息网格：标签列固定宽，值列左对齐，两列对仗 */}
+        <div className="grid grid-cols-[auto_1fr_auto_1fr] items-baseline gap-x-3 gap-y-1 text-[0.929rem]">
+          <span className="text-fg-3">上次上传</span>
+          <span className="text-fg-2">{status.last_upload_at > 0 ? fmtRelative(status.last_upload_at) : "还没有"}</span>
+          {status.last_version > 0 ? (
+            <>
+              <span className="text-fg-3">云端版本</span>
+              <span className="text-fg-2">
+                v{status.last_version} · {fmtBytes(status.last_bytes)}
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="text-fg-3">自动上传</span>
+              <span className="text-fg-2">开启</span>
+            </>
           )}
         </div>
-        <div className="text-xs text-fg-3">账号、通讯录、偏好有变化时自动上传；换电脑登录同一账号，改动会先合并再上传，不会互相覆盖</div>
+
+        <div className="text-xs leading-relaxed text-fg-3">
+          账号、通讯录、偏好有变化时自动上传；换电脑登录同一账号，改动会先合并再上传，不会互相覆盖
+        </div>
+
         {status.needs_relogin ? (
           <div className="flex items-center gap-2 rounded border border-warning/40 bg-warning/5 px-3 py-2 text-[0.929rem]">
             <TriangleAlert className="h-4 w-4 shrink-0 text-warning" />
@@ -990,8 +1017,10 @@ function CloudAccountSection() {
             </div>
           )
         )}
-        <div className="flex flex-wrap gap-1.5 pt-1">
-          <Button size="sm" disabled={busy} onClick={() => void uploadNow()}>
+
+        {/* 主操作一行；次操作（退出/删除）分隔线后一起靠右，不再孤行 */}
+        <div className="flex flex-wrap gap-1.5 border-t border-line pt-3">
+          <Button size="sm" variant="primary" disabled={busy} onClick={() => void uploadNow()}>
             <RefreshCw className="h-3.5 w-3.5" />
             立即上传
           </Button>
