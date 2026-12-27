@@ -6,10 +6,17 @@ MailHub 是 Windows 本机邮件客户端。它自带一个 MCP 服务（`mailhu
 
 在线版文档（给 AI 助手直接引用）：<https://mailhub-backup.meta-qa.cn/docs>
 
-## 安装
+## 安装与从零接入
 
-1. 安装并打开 MailHub（安装后路径一般是 `C:\Users\<用户名>\AppData\Local\MailHub\`）。
-2. 把下面的配置加到 AI 助手的 MCP 设置里（MailHub 里也可以在 设置 → MCP 接入 直接复制）：
+**先判断：新电脑还没有 MailHub 时，不能运行 `mailhub-onboard.exe`——它只随 MailHub 安装包安装到本机。**
+
+- **Agent 安装**：先向用户说明要从 MailHub 官方源下载并安装，再等用户明确同意；然后打开 <https://mailhub-backup.meta-qa.cn/downloads/latest.json>，取 `platforms["windows-x86_64"].url` 对应的安装包，按当前用户静默安装（`/S`，无需管理员）。等待安装进程结束，并确认 `%LOCALAPPDATA%\MailHub\MailHub.exe` 和 `%LOCALAPPDATA%\MailHub\bin\mailhub-onboard.exe` 都存在，再继续接入。若未获同意或不能下载/执行，就把 <https://mailhub-backup.meta-qa.cn/downloads/> 官方下载页交给用户手动安装。
+- **手动安装**：从 <https://mailhub-backup.meta-qa.cn/downloads/> 下载并运行安装包。
+- **客户端已安装**：才运行 `%LOCALAPPDATA%\MailHub\bin\mailhub-onboard.exe`；先 `install-and-configure <agent> --dry-run` 展示变更，用户确认后再加 `--confirm` 写入。
+
+安装后可以让 Agent 通过 `mail_account_add` 添加邮箱；授权码由 MailHub 存进 Windows 凭据管理器。
+
+若不使用 `mailhub-onboard`，也可以手动接入 MCP：把下面配置加到 AI 助手设置里（MailHub 中也可在 设置 → MCP 接入 直接复制）：
 
 ```json
 {
@@ -19,7 +26,7 @@ MailHub 是 Windows 本机邮件客户端。它自带一个 MCP 服务（`mailhu
 }
 ```
 
-3. 重启 AI 助手，工具列表里出现 `mail_*` 开头的工具即成功。
+重启 AI 助手，工具列表里出现 `mail_*` 开头的工具即成功。
 
 **说明**：
 

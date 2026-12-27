@@ -56,7 +56,7 @@ pnpm tauri build      # 安装包：target/release/bundle/nsis/MailHub_<版本>_
 
 MailHub 没开也没关系，助手第一次调用时会把它拉起来（后台运行，不弹窗）。
 
-**一键接入**：随安装包附带的接入程序（`bin\mailhub-onboard.exe`）可以自动完成配置并安装接入 Skill。把 <https://mailhub-backup.meta-qa.cn/docs> 发给 AI 助手让它自己操作，或手动运行：
+**一键接入**：先判断电脑是否已有 MailHub。`mailhub-onboard.exe` 只随安装包装在 `bin\`，**新电脑还没安装时不能运行它**。先说明安装动作并取得用户明确同意，再打开 <https://mailhub-backup.meta-qa.cn/downloads/latest.json>，取 `platforms["windows-x86_64"].url` 对应的官方安装包，按当前用户静默安装（`/S`，无需管理员）；等安装结束并检查 `%LOCALAPPDATA%\MailHub\MailHub.exe` 和 `%LOCALAPPDATA%\MailHub\bin\mailhub-onboard.exe` 存在后，再运行接入程序。若用户不同意或 Agent 没有下载/运行权限，交给用户从 <https://mailhub-backup.meta-qa.cn/downloads/> 手动安装。客户端已安装时，把 <https://mailhub-backup.meta-qa.cn/docs> 发给 AI 助手，让它先运行 `bin\mailhub-onboard.exe ... --dry-run`，经用户确认后再 `--confirm` 写配置。
 
 ```
 mailhub-onboard agents                                        # ZCode / WorkBuddy / DSH / Codex 的接入状态

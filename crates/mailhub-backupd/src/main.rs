@@ -1561,7 +1561,7 @@ th { background: #eef0f3; }
 <p><strong>数据边界</strong>：MCP 只连本机回环地址（127.0.0.1）上的 MailHub，邮件数据不出这台电脑。邮箱授权码由 MailHub 存进 Windows 凭据管理器，工具的返回和日志都不带授权码。发送、标记、删除等操作会同步到邮箱服务器，其余操作都只动本地数据库。</p>
 
 <h2>安装</h2>
-<p>最省事的接入方式：把本页地址发给 AI 助手，让它运行随安装包附带的接入程序 <code>mailhub-onboard.exe</code>（在 MailHub 安装目录的 <code>bin\</code> 里，和 mailhub-mcp.exe 同目录）——先 <code>--dry-run</code> 展示变更，你确认后 <code>--confirm</code> 写入，见下文“按 Agent 接入”。电脑上还没装 MailHub 时，让 AI 助手先按“按 Agent 接入”里的<b>第 0 步</b>安装客户端（获你明确同意后可静默安装）。没有接入程序时按下面手动配置：</p>
+<p><strong>先判断客户端是否已装好：</strong>新电脑还没有 MailHub 时，不能运行 <code>mailhub-onboard.exe</code>——它只随 MailHub 安装包装到本机。先向用户说明下载与安装动作并取得明确同意，再打开 <a href="https://mailhub-backup.meta-qa.cn/downloads/latest.json">https://mailhub-backup.meta-qa.cn/downloads/latest.json</a>，取 <code>platforms["windows-x86_64"].url</code> 对应的安装包，按当前用户静默安装（<code>/S</code>，无需管理员）；等待安装结束，并确认 <code>%LOCALAPPDATA%\MailHub\MailHub.exe</code> 与 <code>%LOCALAPPDATA%\MailHub\bin\mailhub-onboard.exe</code> 都存在后，再继续接入。若没有操作权限或安装失败，就把<a href="/downloads/">官方下载页</a>交给用户手动安装。客户端已经安装时，才运行 <code>%LOCALAPPDATA%\MailHub\bin\mailhub-onboard.exe</code>：先用 <code>--dry-run</code> 展示变更，确认后用 <code>--confirm</code> 写入。手动配置方式见下方。</p>
 <ol>
 <li>安装并打开 MailHub（安装后路径一般是 <code>C:\Users\&lt;用户名&gt;\AppData\Local\MailHub\</code>）。</li>
 <li>把下面的配置加到 AI 助手的 MCP 设置里：</li>
