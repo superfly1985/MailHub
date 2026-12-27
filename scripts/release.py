@@ -149,6 +149,33 @@ def write_version(repo: Path, version: str) -> None:
     (Path(repo) / VERSION_FILE).write_text(version + "\n", encoding="utf-8")
 
 
+def sync_release_metadata(repo: Path, version: str) -> None:
+    repo = Path(repo)
+    replacements = [
+        ("package.json", re.compile(r'("version"\s*:\s*")[^\"]+(\")'), rf"\g<1>{version}\g<2>"),
+        ("src-tauri/tauri.conf.json", re.compile(r'("version"\s*:\s*")[^\"]+(\")'), rf"\g<1>{version}\g<2>"),
+        ("Cargo.toml", re.compile(r'^(version\s*=\s*")[^\"]+(\")', re.MULTILINE), rf"\g<1>{version}\g<2>"),
+    ]
+    for relative, pattern, replacement in replacements:
+        path = repo / relative
+        text = path.read_text(encoding="utf-8-sig")
+        updated, count = pattern.subn(replacement, text, count=1)
+        if count != 1:
+            raise ReleaseError(f"无法同步 {relative} 的版本号")
+        path.write_text(updated, encoding="utf-8")
+
+    lock_path = repo / "Cargo.lock"
+    lock = lock_path.read_text(encoding="utf-8-sig")
+    for name in ("mailhub-app", "mailhub-backupd", "mailhub-core", "mailhub-mcp", "mailhub-onboard"):
+        pattern = re.compile(
+            rf'(\[\[package\]\]\nname = "{re.escape(name)}"\nversion = ")[^\"]+(\")'
+        )
+        lock, count = pattern.subn(rf"\g<1>{version}\g<2>", lock, count=1)
+        if count != 1:
+            raise ReleaseError(f"Cargo.lock 里找不到本地包 {name}")
+    lock_path.write_text(lock, encoding="utf-8")
+
+
 def parse_changelog(text: str) -> List[Dict]:
     """解析 Keep a Changelog 格式的 CHANGELOG.md，返回按文件顺序（新到旧）的条目。"""
     entries: List[Dict] = []
@@ -352,6 +379,7 @@ def plan_release(repo: Path, bump: Optional[str] = None, release_date: Optional[
 def apply_release(repo: Path, plan: ReleasePlan) -> None:
     repo = Path(repo)
     write_version(repo, plan.new_version)
+    sync_release_metadata(repo, plan.new_version)
     changelog_path = repo / CHANGELOG_FILE
     existing = changelog_path.read_text(encoding="utf-8-sig") if changelog_path.exists() else "# Changelog\n"
     changelog_path.write_text(_insert_changelog_section(existing, plan.section), encoding="utf-8")
@@ -359,7 +387,7 @@ def apply_release(repo: Path, plan: ReleasePlan) -> None:
     tag_name = f"{TAG_PREFIX}{plan.new_version}"
     if tag_name in _git(repo, "tag", "--list", tag_name).stdout.split():
         raise ReleaseError(f"tag {tag_name} 已存在")
-    _git(repo, "add", VERSION_FILE, CHANGELOG_FILE)
+    _git(repo, "add", VERSION_FILE, CHANGELOG_FILE, "package.json", "src-tauri/tauri.conf.json", "Cargo.toml", "Cargo.lock")
     _git(repo, "commit", "-m", f"chore(release): {tag_name}")
     _git(repo, "tag", "-a", tag_name, "-m", tag_name)
 

@@ -190,9 +190,12 @@ mail_contacts { "action": "tag",
 
 **第 0 步（新电脑）：先确认客户端装没装。** 接入程序和 MCP 程序都在 MailHub 安装目录的 `bin\` 里（一般是 `C:\Users\<用户名>\AppData\Local\MailHub\bin\`）；找不到 `mailhub-onboard.exe` 就是这台电脑还没装 MailHub，先装客户端（装完不用手动打开，MCP 首次调用会自动拉起）：
 
-- **Agent 自动装（推荐）**：读 <https://mailhub-backup.meta-qa.cn/downloads/latest.json>，取 `platforms["windows-x86_64"].url` 下载官方安装包，然后运行 `安装包 /S` 静默安装（按当前用户安装，不需要管理员权限）。
+- **Agent 自动装（获用户明确同意后）**：先说明会从 MailHub 官方 HTTPS 下载并静默安装当前用户版（无需管理员），等用户明确同意后，再读 <https://mailhub-backup.meta-qa.cn/downloads/latest.json>，取 `platforms["windows-x86_64"].url` 下载并运行 `安装包 /S`。等待安装进程退出，并确认默认目录下 `MailHub.exe` 与 `bin\mailhub-onboard.exe` 都存在后再继续；安装失败就停下报告，不要反复启动安装器。没有同意就停在下载页，让用户自己下载并点安装向导。
 - **手动装**：从下载页 <https://mailhub-backup.meta-qa.cn/downloads/> 拿安装包，正常点安装向导。
-- `bin\` 里有接入程序但客户端没了（部分卸载等）：照常跑 `install-and-configure <agent> --dry-run`，程序会给出「下载官方安装包并启动安装向导」的计划，`--confirm` 后自动下载安装，装完重跑同一条命令继续配置。
+
+静默安装需要 Windows 能联网；如果机器没有 WebView2 Runtime，安装器会从 Microsoft 下载运行环境，网络拦截时会失败，改为先安装官方 WebView2 Runtime 或使用普通安装向导。若 MailHub 安装在非默认目录，运行接入程序前将 `MAILHUB_HOME` 指向包含 `MailHub.exe` 的安装目录。
+
+- `bin\` 里有接入程序但客户端没了（部分卸载等）：照常跑 `install-and-configure <agent> --dry-run`；确认后加 `--confirm` 会下载已验签的官方安装包并打开交互安装向导。按向导完成后，重跑同一条命令继续配置（这条程序内路径不是静默安装）。
 
 | Agent | 配置方式 | 生效步骤 |
 |---|---|---|
@@ -207,7 +210,7 @@ mail_contacts { "action": "tag",
 mailhub-onboard agents
 mailhub-onboard install-and-configure <agent> --dry-run   # 把输出给用户确认
 mailhub-onboard install-and-configure <agent> --confirm   # 确认后写入，原配置自动备份
-mailhub-onboard verify all --live                         # 只读验证（不发邮件）
+mailhub-onboard verify all --live                         # 验证本机已检测到的 Agent（只读，不发邮件）
 ```
 
 ## 安全与隐私

@@ -95,17 +95,19 @@ fn cmd_check(install: &MailHubInstall) -> Result<(), CmdError> {
     } else {
         println!("  主程序 MailHub.exe：未找到（本目录还没安装过客户端）");
     }
-    if install.mcp_exe.is_file() {
-        let p = probe::probe(&install.mcp_exe, false);
-        if p.ok {
-            println!("  MCP 程序：正常，服务版本 {}，{} 个工具", p.version, p.tools.len());
-        } else {
-            println!("  MCP 程序：存在但探测失败（{}）", p.error.unwrap_or_default());
-        }
-    } else {
+    if !install.mcp_exe.is_file() {
         println!("  MCP 程序：不存在（{}）", install.mcp_exe.display());
+        return Err(CmdError::Failed("MCP 程序不存在".to_string()));
     }
-    Ok(())
+    let p = probe::probe(&install.mcp_exe, false);
+    if p.ok {
+        println!("  MCP 程序：正常，服务版本 {}，{} 个工具", p.version, p.tools.len());
+        Ok(())
+    } else {
+        let error = p.error.unwrap_or_else(|| "工具清单不完整".to_string());
+        println!("  MCP 程序：存在但探测失败（{error}）");
+        Err(CmdError::Failed(error))
+    }
 }
 
 fn cmd_agents(install: &MailHubInstall) -> Result<(), CmdError> {
@@ -164,26 +166,25 @@ fn cmd_install(
             let manifest = dl::latest().map_err(|e| {
                 CmdError::Failed(format!("{e}。可手动从 https://mailhub-backup.meta-qa.cn/downloads/ 下载安装后重试"))
             })?;
-            let url = manifest
+            let platform = manifest
                 .platforms
                 .get("windows-x86_64")
-                .map(|p| p.url.clone())
                 .ok_or_else(|| CmdError::Failed("版本信息里没有 windows-x86_64 的安装包".to_string()))?;
             println!("将执行（未写入任何文件）：");
-            println!("  下载官方安装包（版本 {}）并启动安装向导", manifest.version);
-            println!("  来源：{url}");
+            println!("  下载并校验官方安装包（版本 {}）后启动安装向导", manifest.version);
+            println!("  来源：{}", platform.url);
+            println!("  校验：内置 minisign 公钥验证安装包签名");
             println!("\n确认没问题后，加 --confirm 重新运行本命令。装完向导再重新运行本命令继续配置。");
             return Ok(());
         }
         let manifest = dl::latest()?;
-        let url = manifest
+        let platform = manifest
             .platforms
             .get("windows-x86_64")
-            .map(|p| p.url.clone())
             .ok_or_else(|| CmdError::Failed("版本信息里没有 windows-x86_64 的安装包".to_string()))?;
-        let path = dl::download_and_launch(&url, &manifest.version)?;
-        println!("安装包已下载并启动：{}", path.display());
-        println!("请在安装向导里完成安装（按当前用户安装，无需管理员权限），然后重新运行本命令继续配置。");
+        let path = dl::download_and_launch(&platform.url, &platform.signature, &manifest.version, &install.home)?;
+        println!("安装包已下载、验签、安装并校验：{}", path.display());
+        println!("接下来重跑本命令继续配置当前 Agent。");
         return Ok(());
     }
     if !install.mcp_exe.is_file() {
@@ -217,36 +218,50 @@ fn cmd_install(
         return Ok(());
     }
 
-    // 第四步：只读验证（不发送任何邮件）
+    // 第四步：配置和 MCP 都必须实际通过验证才报告成功
     println!("\n只读验证：");
-    let p = probe::probe(&install.mcp_exe, false);
-    if p.ok {
-        println!("  MCP 程序：{} 个工具可用（服务版本 {}）", p.tools.len(), p.version);
-    } else {
-        println!("  MCP 程序：探测失败（{}）", p.error.unwrap_or_default());
+    let reports = adapters::detect_all(install);
+    let report = reports.iter().find(|r| r.agent == agent.label());
+    if !report.is_some_and(|r| matches!(&r.entry, adapters::EntryState::Match(_))) {
+        return Err(CmdError::Failed(format!("{} 配置写入后没有指向当前 MailHub 安装", agent.label())));
     }
+    let p = probe::probe(&install.mcp_exe, false);
+    if !p.ok {
+        return Err(CmdError::Failed(format!(
+            "MCP 写入后探测失败：{}",
+            p.error.unwrap_or_else(|| "工具清单不完整".to_string())
+        )));
+    }
+    println!("  MCP 程序：{} 个工具可用（服务版本 {}）", p.tools.len(), p.version);
     Ok(())
 }
 
 fn cmd_verify(install: &MailHubInstall, agent_arg: Option<&String>, live: bool) -> Result<(), CmdError> {
+    let reports = adapters::detect_all(install);
     let targets: Vec<Agent> = match agent_arg {
-        Some(a) if a.eq_ignore_ascii_case("all") => vec![Agent::Zcode, Agent::WorkBuddy, Agent::Codex, Agent::Dsh],
+        Some(a) if a.eq_ignore_ascii_case("all") => reports.iter().filter(|r| r.detected).filter_map(|r| Agent::parse(r.agent)).collect(),
         Some(a) => vec![Agent::parse(a).ok_or_else(|| CmdError::Failed(format!("不认识的 agent {a}")))?],
         None => return Err(CmdError::Failed("缺少 agent 参数：agent 名或 all".to_string())),
     };
+    if targets.is_empty() {
+        return Err(CmdError::Failed("没有检测到可验证的 Agent；请指定一个 Agent 或先安装/启动 Agent".to_string()));
+    }
     if !install.mcp_exe.is_file() {
         return Err(CmdError::Failed(format!("MCP 程序不存在：{}", install.mcp_exe.display())));
     }
-    let reports = adapters::detect_all(install);
+    let mut failures = Vec::new();
     for agent in targets {
         let label = agent.label();
         let report = reports.iter().find(|r| r.agent == label);
         println!("\n[{label}]");
-        let entry = report.map(|r| &r.entry);
-        match entry {
+        let configured = report.is_some_and(|r| matches!(&r.entry, adapters::EntryState::Match(_)));
+        match report.map(|r| &r.entry) {
             Some(adapters::EntryState::Match(cmd)) => println!("  配置：已配置（{cmd}）"),
             Some(adapters::EntryState::Different(cmd)) => println!("  配置：command 指向别处（{cmd}）——先重新接入再验证"),
             _ => println!("  配置：未配置——先跑 install-and-configure"),
+        }
+        if !configured {
+            failures.push(format!("{label} 未正确配置"));
         }
         let p = probe::probe(&install.mcp_exe, live);
         if p.ok {
@@ -254,15 +269,27 @@ fn cmd_verify(install: &MailHubInstall, agent_arg: Option<&String>, live: bool) 
             if live {
                 match p.live_ok {
                     Some(true) => println!("  只读调用 mail_accounts：成功（会顺带把 MailHub 拉到托盘）"),
-                    Some(false) => println!("  只读调用 mail_accounts：返回错误，检查 MailHub 是否打开"),
-                    None => {}
+                    Some(false) => {
+                        println!("  只读调用 mail_accounts：返回错误，检查 MailHub 是否打开");
+                        failures.push(format!("{label} 只读调用失败"));
+                    }
+                    None => {
+                        println!("  只读调用 mail_accounts：未收到响应");
+                        failures.push(format!("{label} 只读调用未完成"));
+                    }
                 }
             }
         } else {
-            println!("  MCP 程序：探测失败（{}）", p.error.unwrap_or_default());
+            let error = p.error.unwrap_or_else(|| "工具清单不完整".to_string());
+            println!("  MCP 程序：探测失败（{error}）");
+            failures.push(format!("{label} MCP 探测失败"));
         }
     }
-    Ok(())
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(CmdError::Failed(format!("验证未通过：{}", failures.join("；"))))
+    }
 }
 
 fn cmd_remove(agent_arg: Option<&String>, dry_run: bool, confirm: bool) -> Result<(), CmdError> {

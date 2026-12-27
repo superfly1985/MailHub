@@ -1561,7 +1561,7 @@ th { background: #eef0f3; }
 <p><strong>数据边界</strong>：MCP 只连本机回环地址（127.0.0.1）上的 MailHub，邮件数据不出这台电脑。邮箱授权码由 MailHub 存进 Windows 凭据管理器，工具的返回和日志都不带授权码。发送、标记、删除等操作会同步到邮箱服务器，其余操作都只动本地数据库。</p>
 
 <h2>安装</h2>
-<p>最省事的接入方式：把本页地址发给 AI 助手，让它运行随安装包附带的接入程序 <code>mailhub-onboard.exe</code>（在 MailHub 安装目录的 <code>bin\</code> 里，和 mailhub-mcp.exe 同目录）——先 <code>--dry-run</code> 展示变更，你确认后 <code>--confirm</code> 写入，见下文“按 Agent 接入”。电脑上还没装 MailHub 时，让 AI 助手先按“按 Agent 接入”里的<b>第 0 步</b>安装客户端（可全自动静默安装）。没有接入程序时按下面手动配置：</p>
+<p>最省事的接入方式：把本页地址发给 AI 助手，让它运行随安装包附带的接入程序 <code>mailhub-onboard.exe</code>（在 MailHub 安装目录的 <code>bin\</code> 里，和 mailhub-mcp.exe 同目录）——先 <code>--dry-run</code> 展示变更，你确认后 <code>--confirm</code> 写入，见下文“按 Agent 接入”。电脑上还没装 MailHub 时，让 AI 助手先按“按 Agent 接入”里的<b>第 0 步</b>安装客户端（获你明确同意后可静默安装）。没有接入程序时按下面手动配置：</p>
 <ol>
 <li>安装并打开 MailHub（安装后路径一般是 <code>C:\Users\&lt;用户名&gt;\AppData\Local\MailHub\</code>）。</li>
 <li>把下面的配置加到 AI 助手的 MCP 设置里：</li>
@@ -1705,10 +1705,10 @@ mail_send   { "bcc": ["a@x.com", "b@x.com"], "subject": "通知", "text": "..." 
 <p>接入程序 <code>mailhub-onboard.exe</code>（和 mailhub-mcp.exe 同目录，随安装包发布）可以自动完成下面这些配置；这里同时给出手动做法。各家的 <code>command</code> 都要按本机实际安装位置生成，不要照抄示例路径。</p>
 <p><strong>第 0 步（新电脑）：先确认客户端装没装。</strong>接入程序和 MCP 程序都在 MailHub 安装目录的 <code>bin\</code> 里（一般是 <code>C:\Users\&lt;用户名&gt;\AppData\Local\MailHub\bin\</code>）；找不到 <code>mailhub-onboard.exe</code> 就是这台电脑还没装 MailHub，先装客户端（装完不用手动打开，MCP 首次调用会自动拉起）：</p>
 <ul>
-<li><strong>Agent 自动装（推荐）</strong>：读 <a href="/downloads/latest.json">/downloads/latest.json</a>，取 <code>platforms["windows-x86_64"].url</code> 下载官方安装包，然后运行 <code>安装包 /S</code> 静默安装（按当前用户安装，不需要管理员权限）。</li>
-<li><strong>手动装</strong>：从<a href="/downloads/">下载页</a>拿安装包，正常点安装向导。</li>
-<li><code>bin\</code> 里有接入程序但客户端没了（部分卸载等）：照常跑 <code>install-and-configure &lt;agent&gt; --dry-run</code>，程序会给出「下载官方安装包并启动安装向导」的计划，<code>--confirm</code> 后自动下载安装，装完重跑同一条命令继续配置。</li>
+<li><strong>Agent 自动装（需用户明确同意）</strong>：先说明会从 MailHub 官方 HTTPS 下载并静默安装当前用户版（无需管理员），等用户明确同意后，再读 <a href="/downloads/latest.json">/downloads/latest.json</a>，取 <code>platforms["windows-x86_64"].url</code> 下载并运行 <code>安装包 /S</code>。等待安装进程退出，并确认默认目录下 <code>MailHub.exe</code> 与 <code>bin\mailhub-onboard.exe</code> 都存在后再继续；安装失败就停下报告，不要反复启动安装器。用户未同意时不要下载或启动安装程序，让用户自己从<a href="/downloads/">下载页</a>获取安装包并点安装向导。</li>
+<li><code>bin\</code> 里有接入程序但客户端没了（部分卸载等）：照常跑 <code>install-and-configure &lt;agent&gt; --dry-run</code>；确认后加 <code>--confirm</code> 会下载已验签的官方安装包并打开交互安装向导。按向导完成后，重跑同一条命令继续配置（这条程序内路径不是静默安装）。</li>
 </ul>
+<p>静默安装需要 Windows 能联网；如果机器没有 WebView2 Runtime，安装器会从 Microsoft 下载运行环境，网络拦截时会失败，改为先安装官方 WebView2 Runtime 或使用普通安装向导。若 MailHub 安装在非默认目录，运行接入程序前将 <code>MAILHUB_HOME</code> 指向包含 <code>MailHub.exe</code> 的安装目录。</p>
 <table>
 <tr><th>Agent</th><th>配置方式</th><th>生效步骤</th></tr>
 <tr><td>ZCode</td><td>用户配置 <code>~/.zcode/cli/config.json</code> 的 <code>mcp.servers.mailhub</code>，值 <code>{"type": "stdio", "command": "&lt;exe 路径&gt;"}</code>；接入 Skill 装到 <code>~/.zcode/skills/mailhub/</code></td><td>重启或重载会话</td></tr>
@@ -1720,7 +1720,7 @@ mail_send   { "bcc": ["a@x.com", "b@x.com"], "subject": "通知", "text": "..." 
 <pre><code>mailhub-onboard agents
 mailhub-onboard install-and-configure &lt;agent&gt; --dry-run   # 把输出给用户确认
 mailhub-onboard install-and-configure &lt;agent&gt; --confirm   # 确认后写入，原配置自动备份
-mailhub-onboard verify all --live                          # 只读验证（不发邮件）</code></pre>
+mailhub-onboard verify all --live                          # 验证本机已检测到的 Agent（只读，不发邮件）</code></pre>
 
 <h2>安全与隐私</h2>
 <ul>

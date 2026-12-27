@@ -361,7 +361,6 @@ fn apply_workbuddy(install: &MailHubInstall, dry_run: bool, with_skill: bool) ->
         return Err(format!("未检测到 WorkBuddy（{} 不存在）。请先安装并运行过 WorkBuddy", cfg.display()));
     }
     let mut lines = Vec::new();
-    let mut need_write = true;
     let mut root = if cfg.is_file() { read_json(&cfg)? } else { json!({}) };
     match root.get("mcpServers") {
         Some(Value::Object(_)) | None => {
@@ -372,7 +371,7 @@ fn apply_workbuddy(install: &MailHubInstall, dry_run: bool, with_skill: bool) ->
                 .as_object_mut()
                 .expect("刚插入或校验过，一定是对象");
             let wanted = json!({ "command": install.mcp_exe.display().to_string() });
-            need_write = servers.get("mailhub").and_then(|m| m["command"].as_str()) != Some(wanted["command"].as_str().unwrap_or(""));
+            let need_write = servers.get("mailhub").and_then(|m| m["command"].as_str()) != Some(wanted["command"].as_str().unwrap_or(""));
             if need_write {
                 lines.push(format!("写入 mcpServers.mailhub：command = {}", install.mcp_exe.display()));
             } else {

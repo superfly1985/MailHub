@@ -11,7 +11,7 @@ MailHub 是 Windows 本机邮件客户端，自带 MCP 服务（`mailhub-mcp.exe
 
 官方接入程序 `mailhub-onboard.exe` 在 MailHub 安装目录的 `bin\` 里（一般是 `C:\Users\<用户名>\AppData\Local\MailHub\bin\`，和 `mailhub-mcp.exe` 同目录）。**找不到它（连 `MailHub.exe` 也没有）就是这台电脑还没装 MailHub，先装客户端再继续**（装完不用手动打开，MCP 首次调用会自动拉起）：
 
-- Agent 自动装：读 <https://mailhub-backup.meta-qa.cn/downloads/latest.json> 取 `platforms["windows-x86_64"].url` 下载官方安装包，运行 `安装包 /S` 静默安装（按当前用户，无需管理员），并向用户说明已从官方源下载安装了 MailHub。
+- Agent 自动装：先说明会从 MailHub 官方 HTTPS 下载并静默安装当前用户版（`/S`，无需管理员），**等用户明确同意后**再读取 <https://mailhub-backup.meta-qa.cn/downloads/latest.json> 并下载运行安装包；等待进程退出，确认默认目录里 `MailHub.exe` 和 `bin\mailhub-onboard.exe` 都在再继续。安装失败就停止并报告，不要反复启动；未同意就只提供官方下载页，不下载、不启动安装程序。
 - 手动装：从下载页 <https://mailhub-backup.meta-qa.cn/downloads/> 下载，让用户点安装向导。
 
 流程（客户端已装时）：

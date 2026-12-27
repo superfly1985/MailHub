@@ -150,7 +150,7 @@ const mkManifest = (urlBase) =>
     2,
   );
 const serverManifest = mkManifest(SERVER_BASE);
-const ghManifest = mkManifest(GH_BASE);
+const ghManifest = mkManifest(`${GH_BASE}/${tag}`);
 
 // ---------- 6. 上传服务器 + 发 GitHub Release ----------
 

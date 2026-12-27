@@ -62,10 +62,10 @@ MailHub 没开也没关系，助手第一次调用时会把它拉起来（后台
 mailhub-onboard agents                                        # ZCode / WorkBuddy / DSH / Codex 的接入状态
 mailhub-onboard install-and-configure zcode --dry-run         # 先看将改什么
 mailhub-onboard install-and-configure zcode --confirm         # 确认后写入，原配置自动备份
-mailhub-onboard verify all --live                             # 只读验证（不发邮件）
+mailhub-onboard verify all --live                             # 验证本机已检测到的 Agent（只读，不发邮件）
 ```
 
-支持 ZCode、WorkBuddy、DeepSeekHarness、Codex（均已真机验证）；部分 Agent 写完配置要重启或在面板里点信任才生效，程序输出会写明。电脑上还没装 MailHub 时，让 AI 助手先读 `/downloads/latest.json` 下载官方安装包静默安装（`/S`，按当前用户，无需管理员），装完重跑接入命令即可。
+支持 ZCode、WorkBuddy、DeepSeekHarness、Codex（均已真机验证）；部分 Agent 写完配置要重启或在面板里点信任才生效，程序输出会写明。电脑上还没装 MailHub 时，AI 助手应先说明会从官方源下载安装、静默安装（`/S`，按当前用户、无需管理员），**得到你明确同意后**再读 `/downloads/latest.json` 下载并安装；装完重跑接入命令即可。
 
 每个工具的完整参数说明在 [docs/MCP.md](docs/MCP.md)；在线版可以直接发给 AI 助手让它自己读：<https://mailhub-backup.meta-qa.cn/docs>（AI 直读的 Markdown 在 [/docs.md](https://mailhub-backup.meta-qa.cn/docs.md)）
 

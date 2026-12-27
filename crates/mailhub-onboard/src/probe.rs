@@ -20,6 +20,11 @@ pub struct Probe {
 }
 
 const PROTO: &str = "2025-06-18";
+const REQUIRED_TOOLS: [&str; 13] = ["mail_accounts", "mail_account_add", "mail_list", "mail_search", "mail_read", "mail_send", "mail_manage", "mail_contacts", "mail_groups", "mail_stats", "mail_sync", "mail_save_attachment", "mail_backup"];
+
+fn missing_tools(tools: &[String]) -> Vec<&'static str> {
+    REQUIRED_TOOLS.iter().copied().filter(|required| !tools.iter().any(|name| name == required)).collect()
+}
 
 pub fn probe(exe: &Path, live: bool) -> Probe {
     let mut child = match Command::new(exe)
@@ -118,7 +123,9 @@ pub fn probe(exe: &Path, live: bool) -> Probe {
                 _ => {}
             }
         }
-        Ok(Probe { ok: !tools.is_empty(), version, tools, live_ok, error: None })
+        let missing = missing_tools(&tools);
+        let error = (!missing.is_empty()).then(|| format!("缺少必需工具：{}", missing.join(", ")));
+        Ok(Probe { ok: error.is_none(), version, tools, live_ok, error })
     })();
 
     // 探测对象是 MCP 子进程，直接结束它；它拉起的主程序托盘进程不受影响
@@ -138,5 +145,12 @@ mod tests {
     fn proto_matches_the_server() {
         // 和 mailhub-mcp 实现使用的协议版本保持一致；对不上时握手会失败
         assert_eq!(PROTO, "2025-06-18");
+    }
+
+    #[test]
+    fn tool_list_must_contain_all_expected_tools() {
+        assert_eq!(missing_tools(&[]).len(), REQUIRED_TOOLS.len());
+        let all: Vec<String> = REQUIRED_TOOLS.iter().map(|name| (*name).to_string()).collect();
+        assert!(missing_tools(&all).is_empty());
     }
 }
