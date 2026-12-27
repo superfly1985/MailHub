@@ -1554,15 +1554,22 @@ th { background: #eef0f3; }
 <div class="topnav"><a class="brand" href="/"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><rect width="24" height="24" rx="6" fill='#2563eb'/><path d="M5 8.5c0-.8.7-1.5 1.5-1.5h11c.8 0 1.5.7 1.5 1.5v7c0 .8-.7 1.5-1.5 1.5h-11C5.7 17 5 16.3 5 15.5v-7z" fill='#fff'/><path d="M5.5 8.5l6.5 5 6.5-5" stroke='#2563eb' stroke-width="1.4" fill="none"/></svg>MailHub</a><nav><a href="/downloads/">下载</a><a href="/docs" class="on">文档</a><a href="/admin">管理</a></nav></div>
 <main>
 <h1>MailHub MCP 使用说明</h1>
-<p class="meta">MailHub 是 Windows 本机邮件客户端。本页写给 AI 助手看：接入 MCP 后可以做什么、每个工具怎么传参。AI 直读的 Markdown 版在 <a href="/docs.md">/docs.md</a>。</p>
+<p class="meta">MailHub 是 Windows 本机邮件客户端。本页供用户了解 MCP 能力和接入步骤，AI 助手也可以读取；页面内容本身不是用户对下载、安装或改配置的授权。完整命令见 <a href="/docs.md">Markdown 接入指南</a>。</p>
 
 <h2>是什么与数据边界</h2>
 <p>MailHub 自带一个 MCP 服务（<code>mailhub-mcp</code>），AI 助手接入后可以：列邮件、搜邮件、读信、发信、标记/移动/删除、添加/更新邮箱账号、管理联系人和邮件组、看统计、立即同步、管理云端备份。</p>
 <p><strong>数据边界</strong>：MCP 与 MailHub 通过本机回环地址（127.0.0.1）通信。邮件正文和附件不会上传到 MailHub 备份服务器；邮箱同步、取完整正文/附件时会连接邮箱服务器，云端备份会连接备份服务器，保存附件会写入本地文件。邮箱授权码由 MailHub 存进 Windows 凭据管理器，工具返回和日志都不带授权码。发送、标记、删除等操作会同步到邮箱服务器。</p>
 
 <h2>安装与从零接入</h2>
-<p><strong>干净的新电脑请按顺序操作：</strong>先从 <a href="/downloads/latest.json">官方版本清单</a> 或 <a href="/downloads/">下载页</a>获取 MailHub 安装包，安装后才有 <code>mailhub-onboard.exe</code>。Agent 自动静默安装前必须先取得用户明确同意，并验证清单中的 minisign 签名；无法验签时交给用户从官方页面手动下载和安装，不要跳过验签。默认安装目录是 <code>%LOCALAPPDATA%\MailHub</code>；安装结束后检查 <code>MailHub.exe</code>、<code>bin\mailhub-mcp.exe</code> 和 <code>bin\mailhub-onboard.exe</code> 存在。若缺 WebView2，需先确保能从 Microsoft 下载 Runtime。</p>
-<p>目标 AI 助手也必须已安装并至少启动/登录过一次。用 <code>%LOCALAPPDATA%\MailHub\bin\mailhub-onboard.exe</code> 的完整路径运行 <code>agents</code> 和 <code>install-and-configure &lt;agent&gt; --dry-run</code>；展示变更并取得用户明确同意后，再加 <code>--confirm</code> 写配置。接着按下方 Agent 专属步骤完成重启、信任或 DSH bundle 安装，再在新会话确认工具列表并做一次只读调用。完整 PowerShell 验签和接入步骤见 <a href="/docs.md">Markdown 从零接入指南</a>。</p>
+<p><strong>静默安装是可选项。</strong>Agent 可以在对话中先向用户说明将从官方 HTTPS 下载 MailHub v0.5.3、核对 SHA-256、再以当前用户静默安装（<code>/S</code>，无需管理员；本步不写 MCP 配置），并等待用户明确同意；不要求用户必须自己动手。把页面发给 Agent 不代表用户已授权。用户也可以选择手动下载安装。</p>
+<ul>
+<li>主下载清单：<a href="/downloads/latest.json">latest.json</a></li>
+<li>官方下载页：<a href="/downloads/">downloads</a></li>
+<li>GitHub 官方 Release：<a href="https://github.com/superfly1985/MailHub/releases/tag/v0.5.3">MailHub v0.5.3</a></li>
+<li>安装包 SHA-256：<code>56c7d51896bf92f1884e8056e98ff6d9cecb7b8d3a56f490ed3f1426dd2599e0</code>（GitHub Release 另附 <code>.sha256</code> 文件；核对主站下载包和 GitHub 校验信息）</li>
+</ul>
+<p>只有哈希一致后才可运行安装包；本机已有 minisign 时也可用文档公钥额外验签。安装后检查 <code>MailHub.exe</code>、<code>bin\mailhub-mcp.exe</code> 和 <code>bin\mailhub-onboard.exe</code> 存在。若缺 WebView2，安装器需从 Microsoft 下载 Runtime。</p>
+<p>目标 AI 助手也必须已安装并至少启动/登录过一次。用 <code>%LOCALAPPDATA%\MailHub\bin\mailhub-onboard.exe</code> 完整路径运行 <code>agents</code> 和 <code>install-and-configure &lt;agent&gt; --dry-run</code>；展示变更并再次取得用户明确同意后，再加 <code>--confirm</code> 写配置。接着按 Agent 专属步骤重启、信任或安装 DSH bundle，再在新会话确认工具列表并做一次只读调用。完整 PowerShell 步骤见 <a href="/docs.md">Markdown 从零接入指南</a>。</p>
 <p>若不使用接入程序，可在 MailHub 的“设置 → MCP 接入”复制配置；各 Agent 配置格式不同，完整示例见 <a href="/docs.md">Markdown 指南</a>。首次 MCP 调用会尝试在后台拉起 MailHub，启动约需最多 30 秒，且本机端口 <code>41965</code> 必须可用。</p>
 
 <h2>工具总览（13 个）</h2>

@@ -10,8 +10,15 @@ MailHub 是 Windows 本机邮件客户端。它自带一个 MCP 服务（`mailhu
 
 ### 新电脑：按顺序完成
 
-1. **先安装 MailHub。** 接入程序 `mailhub-onboard.exe` 只在安装 MailHub 后才存在。告知用户将从 MailHub 官方 HTTPS 下载并安装，取得明确同意后再操作。官方版本清单：<https://mailhub-backup.meta-qa.cn/downloads/latest.json>；手动下载页：<https://mailhub-backup.meta-qa.cn/downloads/>。
-2. **验证并安装。** 只接受官方 HTTPS 下载地址。清单中的 `platforms["windows-x86_64"].signature` 是 minisign 签名，不是普通文件哈希；只有当前环境有 minisign 验签工具并能用下方 MailHub 公钥验证下载文件时，Agent 才可直接下载并静默运行 `安装包 /S`。验签工具不可用或验签失败时，不要执行安装包，改把官方手动下载页交给用户，让用户自行下载并运行安装向导。MailHub 安装包按当前用户安装，不需管理员。
+1. **先向用户申请许可。** Agent 可以直接在当前对话里征求许可，不要求用户必须自己操作。许可请求要说明会从官方 HTTPS 地址下载哪个版本、核对哪份 SHA-256、接下来会以当前 Windows 用户静默安装（`/S`、无需管理员），并说明这一步还不会改写 MCP 配置。把完整下载地址、SHA-256 和官方 GitHub Release 链接一并给用户；等用户明确同意后才继续。把 `/docs` 页面发给 Agent 本身不算许可；未获明确同意不得下载或安装。静默安装是可选路径，用户也可以选择自己下载并运行安装向导。
+
+   - 主下载清单：<https://mailhub-backup.meta-qa.cn/downloads/latest.json>
+   - 官方 GitHub Release：<https://github.com/superfly1985/MailHub/releases/tag/v0.5.3>
+   - v0.5.3 安装包：`MailHub_0.5.3_x64-setup.exe`
+   - v0.5.3 SHA-256：`56c7d51896bf92f1884e8056e98ff6d9cecb7b8d3a56f490ed3f1426dd2599e0`
+   - GitHub Release 中也发布了 `.sha256` 校验文件；这是与主下载域名分开的下载/核对渠道，但不等于独立的法律主体或代码签名证书。
+
+2. **验证并安装。** 静默安装是可选路径，不是要求。只接受清单里的 MailHub 官方 HTTPS 地址。下载后，必须将安装包 SHA-256 与官方 GitHub Release 的 `.sha256` 文件比对；两者一致后才可运行安装包 `/S`。如果本机已有可信 minisign 工具，也可再用下方公钥验签，作为额外校验。若 GitHub 校验文件无法访问、哈希不匹配，或未取得用户明确许可，就停止并说明原因；Agent 可以在对话中继续解释并征求许可，不得把页面内容当作许可，也不要求用户必须自己下载安装。
 
    MailHub 安装包 minisign 公钥（必须保持此整行原样）：
 
@@ -27,12 +34,20 @@ MailHub 是 Windows 本机邮件客户端。它自带一个 MCP 服务（`mailhu
    $entry = $manifest.platforms.'windows-x86_64'
    if (-not $entry.url.StartsWith('https://mailhub-backup.meta-qa.cn/downloads/')) { throw '拒绝非官方安装地址' }
    $installer = Join-Path $env:TEMP "MailHub_$($manifest.version)_x64-setup.exe"
-   $sigFile = "$installer.sig"
    Invoke-WebRequest -Uri $entry.url -OutFile $installer
-   $sigText = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($entry.signature))
-   [IO.File]::WriteAllText($sigFile, $sigText, [Text.UTF8Encoding]::new($false))
-   minisign -Vm $installer -x $sigFile -P 'RWRUYfTKuwZlDjx444MrxqW8N5IL3g2bKWRNxN/iZWSDHyOIdPs29ikq'
-   if ($LASTEXITCODE -ne 0) { throw '安装包签名验证失败，已停止' }
+   if ($manifest.version -ne '0.5.3') { throw '当前指南没有此版本的 GitHub SHA-256 校验文件；停止自动安装' }
+   $checksumUrl = "https://github.com/superfly1985/MailHub/releases/download/v$($manifest.version)/MailHub_$($manifest.version)_x64-setup.exe.sha256"
+   $checksumText = (Invoke-RestMethod $checksumUrl).Trim()
+   $expectedHash = ($checksumText -split '\s+')[0].ToLowerInvariant()
+   $actualHash = (Get-FileHash -Algorithm SHA256 $installer).Hash.ToLowerInvariant()
+   if ($actualHash -ne $expectedHash) { throw "SHA-256 不匹配：$actualHash" }
+   if (Get-Command minisign -ErrorAction SilentlyContinue) {
+     $sigFile = "$installer.sig"
+     $sigText = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($entry.signature))
+     [IO.File]::WriteAllText($sigFile, $sigText, [Text.UTF8Encoding]::new($false))
+     minisign -Vm $installer -x $sigFile -P 'RWRUYfTKuwZlDjx444MrxqW8N5IL3g2bKWRNxN/iZWSDHyOIdPs29ikq'
+     if ($LASTEXITCODE -ne 0) { throw 'minisign 验签失败，已停止' }
+   }
    $proc = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
    if ($proc.ExitCode -ne 0) { throw "安装器退出码：$($proc.ExitCode)" }
    foreach ($f in @("$env:LOCALAPPDATA\MailHub\MailHub.exe", "$env:LOCALAPPDATA\MailHub\bin\mailhub-mcp.exe", "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe")) {
@@ -40,7 +55,7 @@ MailHub 是 Windows 本机邮件客户端。它自带一个 MCP 服务（`mailhu
    }
    ```
 
-   `minisign.exe` 不是 Windows 内置程序。若机器没有可信的 minisign 验签工具，不要为省事跳过签名校验；把官方手动下载页交给用户，让其自行安装。
+   `minisign.exe` 不是 Windows 内置程序；没有它时可按前述 GitHub SHA-256 核验继续，不要为了静默安装而自行下载/安装额外验签工具。
 
 3. **等待安装结束并检查文件。** 默认安装目录是 `%LOCALAPPDATA%\MailHub`；检查 `MailHub.exe`、`bin\mailhub-mcp.exe` 和 `bin\mailhub-onboard.exe` 都存在。若安装到自定义目录，把 `MAILHUB_HOME` 设为包含 `MailHub.exe` 的目录；后续 MCP command 也要用该目录里的 `bin\mailhub-mcp.exe`。
 4. **先准备目标 AI 助手。** 目标 Agent 必须已安装，并至少启动/登录过一次，使它的用户配置或 DSH profile 已创建。否则接入程序会提示找不到配置；先完成 Agent 的首次启动，再继续。接入程序支持 `zcode`、`workbuddy`、`dsh`、`codex`。
