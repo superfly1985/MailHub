@@ -133,6 +133,65 @@ pub fn registry_present() -> bool {
     }
 }
 
+/// 开机自启的注册表值是否存在（供演练展示）
+pub fn autostart_present() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Registry::{
+            RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE,
+        };
+        unsafe {
+            let mut hkey: HKEY = std::ptr::null_mut();
+            let wide_key = wide_string("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+            if RegOpenKeyExW(HKEY_CURRENT_USER, wide_key.as_ptr(), 0, KEY_QUERY_VALUE, &mut hkey) != 0 {
+                return false;
+            }
+            let wide_val = wide_string("MailHub");
+            let mut size = 0u32;
+            let status = RegQueryValueExW(hkey, wide_val.as_ptr(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), &mut size);
+            RegCloseKey(hkey);
+            status == 0
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// 删除开机自启的注册表项（HKCU ...Run 下的 MailHub 值，tauri-plugin-autostart 写的）。
+/// 没有就按成功处理。
+pub fn remove_autostart() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Registry::{
+            RegCloseKey, RegDeleteValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE,
+        };
+        const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+        unsafe {
+            let mut hkey: HKEY = std::ptr::null_mut();
+            let wide_key = wide_string(RUN_KEY);
+            let status = RegOpenKeyExW(HKEY_CURRENT_USER, wide_key.as_ptr(), 0, KEY_SET_VALUE, &mut hkey);
+            if status != 0 {
+                // Run 键本身不存在 = 从来没设过自启
+                return Ok(());
+            }
+            let wide_val = wide_string("MailHub");
+            let deleted = RegDeleteValueW(hkey, wide_val.as_ptr());
+            RegCloseKey(hkey);
+            if deleted == 0 || std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32 == 2 {
+                Ok(())
+            } else {
+                Err(format!("删除开机自启注册表值失败（错误码 {}）", std::io::Error::last_os_error()))
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(())
+    }
+}
+
 /// 删除注册表 HKCU\Software\mailhub 整棵树；键不存在时按成功处理。
 pub fn remove_registry() -> Result<(), String> {
     #[cfg(windows)]

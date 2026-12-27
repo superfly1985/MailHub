@@ -176,7 +176,7 @@ fn cmd_install(
                 .platforms
                 .get("windows-x86_64")
                 .ok_or_else(|| CmdError::Failed("版本信息里没有 windows-x86_64 的安装包".to_string()))?;
-            println!("将执行（未写入任何文件）：");
+            println!("将执行（不改动任何配置，探测用的临时目录用完即删）：");
             println!("  下载并核对 SHA-256（版本 {}）后静默安装（/S）", manifest.version);
             println!("  来源：{}", platform.url);
             println!("  校验：安装包 SHA-256 与官方清单比对");
@@ -229,7 +229,7 @@ fn cmd_install(
     let effective_dry = dry_run || !confirm;
     let outcome = adapters::apply(agent, install, effective_dry, with_skill)?;
     if effective_dry {
-        println!("【演练模式】将执行（未写入任何文件）：");
+        println!("【演练模式】将执行（不改动任何配置，探测用的临时目录用完即删）：");
     }
     for l in &outcome.lines {
         println!("  {l}");
@@ -324,7 +324,7 @@ fn cmd_remove(agent_arg: Option<&String>, dry_run: bool, confirm: bool) -> Resul
     let effective_dry = dry_run || !confirm;
     let lines = adapters::remove(agent, effective_dry)?;
     if effective_dry {
-        println!("【演练模式】将执行（未写入任何文件）：");
+        println!("【演练模式】将执行（不改动任何配置）：");
         for l in &lines {
             println!("  {l}");
         }
@@ -361,6 +361,10 @@ fn cmd_cleanup(install: &MailHubInstall, yes: bool, purge: bool) -> Result<(), C
     plan.push(format!(
         "注册表 HKCU\\Software\\mailhub：{}",
         if reg_present { "删除" } else { "不存在（无需清理）" }
+    ));
+    plan.push(format!(
+        "开机自启注册表值（HKCU ...CurrentVersion\\Run\\MailHub）：{}",
+        if cleanup::autostart_present() { "删除" } else { "不存在（无需清理）" }
     ));
     if purge {
         plan.push(format!(
@@ -401,6 +405,9 @@ fn cmd_cleanup(install: &MailHubInstall, yes: bool, purge: bool) -> Result<(), C
         cleanup::remove_registry()?;
         println!("注册表 HKCU\\Software\\mailhub：已删除");
     }
+    let had_autostart = cleanup::autostart_present();
+    cleanup::remove_autostart()?;
+    println!("开机自启注册表值：{}", if had_autostart { "已删除" } else { "本来就没有" });
 
     if purge {
         let removed = cleanup::purge_data(&root, &default_root)?;

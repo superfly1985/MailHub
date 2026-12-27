@@ -10,7 +10,7 @@ MailHub 是 Windows 本机邮件客户端。它自带一个 MCP 服务（`mailhu
 
 ### 新电脑：按顺序完成
 
-1. **先向用户申请许可。** Agent 可以直接在当前对话里征求许可，不要求用户必须自己操作。许可请求要说明官方 HTTPS 下载地址、清单版本和 SHA-256、即将执行的当前用户静默安装（`/S`、无需管理员），并说明本步不会改写 MCP 配置。等用户明确同意后才下载或安装。把 `/docs` 发给 Agent 本身不算许可；静默安装是可选路径。
+1. **先向用户申请许可。** Agent 可以直接在当前对话里征求许可，不要求用户必须自己操作。许可请求要说明官方 HTTPS 下载地址、清单版本和 SHA-256、即将执行的当前用户静默安装（`/S`、无需管理员）。**一次许可可以同时覆盖「下载安装」和「写入 MCP 配置」两步**：在请求里说清两步各自做什么，用户同意后连续执行，dry-run 结果照常展示（见第 5 步）。等用户明确同意后才动手。把 `/docs` 发给 Agent 本身不算许可；静默安装是可选路径。
 
    - 主下载清单：<https://mailhub-backup.meta-qa.cn/downloads/latest.json>（官方源，校验以它为准）
    - 历史版本与逐版本 SHA-256：<https://mailhub-backup.meta-qa.cn/downloads/versions.json>（从 0.5.4 起逐版登记）
@@ -30,35 +30,45 @@ MailHub 是 Windows 本机邮件客户端。它自带一个 MCP 服务（`mailhu
    $entry = $manifest.platforms.'windows-x86_64'
    if (-not $entry.url.StartsWith('https://mailhub-backup.meta-qa.cn/downloads/')) { throw 'refusing non-official download url' }
    if (-not $entry.sha256) { throw 'manifest has no sha256 - stop' }
+   Write-Host "manifest version: $($manifest.version)"
+   Write-Host "manifest sha256 : $($entry.sha256)"
    $manifestHash = $entry.sha256.ToLowerInvariant()
    $installer = Join-Path $env:TEMP "MailHub_$($manifest.version)_x64-setup.exe"
+   Write-Host "downloading installer (about 8 MB)..."
    Invoke-WebRequest -TimeoutSec 300 -Uri $entry.url -OutFile $installer
+   Write-Host "downloaded $((Get-Item $installer).Length) bytes - verifying sha256..."
    $fileHash = (Get-FileHash -Algorithm SHA256 $installer).Hash.ToLowerInvariant()
    if ($fileHash -ne $manifestHash) { throw 'installer sha256 does not match the manifest - stop' }
-   # cross-check 1: the standalone checksum file on the official site
-   $siteChecksumUrl = "https://mailhub-backup.meta-qa.cn/downloads/MailHub_$($manifest.version)_x64-setup.exe.sha256"
-   $siteChecksum = ((Invoke-RestMethod -TimeoutSec 15 $siteChecksumUrl) -split '\s+')[0].ToLowerInvariant()
-   # cross-check 2: GitHub fallback checksum; unreachable -> skip (not a failure)
+   # cross-check 1 (recommended, non-blocking): the standalone checksum file on the official site
+   $siteChecksum = $manifestHash
+   try {
+     $siteChecksumUrl = "https://mailhub-backup.meta-qa.cn/downloads/MailHub_$($manifest.version)_x64-setup.exe.sha256"
+     $siteChecksum = ((Invoke-RestMethod -TimeoutSec 15 $siteChecksumUrl) -split '\s+')[0].ToLowerInvariant()
+   } catch { Write-Warning 'official-site checksum file unreachable - skipped (manifest check already passed)' }
+   # cross-check 2 (optional, non-blocking): GitHub fallback checksum; unreachable -> skip
    $ghChecksum = $manifestHash
    try {
      $ghUrl = "https://github.com/superfly1985/MailHub/releases/download/v$($manifest.version)/MailHub_$($manifest.version)_x64-setup.exe.sha256"
      $ghChecksum = ((Invoke-RestMethod -TimeoutSec 10 $ghUrl) -split '\s+')[0].ToLowerInvariant()
    } catch { Write-Warning 'github fallback unreachable - skipped (official-site checks are sufficient)' }
    if ($siteChecksum -ne $manifestHash -or $ghChecksum -ne $manifestHash) { throw 'cross-check mismatch - stop' }
+   Write-Host "all available checks passed - installing silently (no window, usually 20-40s)..."
    $proc = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
    if ($proc.ExitCode -ne 0) { throw "installer exit code: $($proc.ExitCode)" }
+   Write-Host "installer finished - checking installed files..."
    foreach ($f in @("$env:LOCALAPPDATA\MailHub\MailHub.exe", "$env:LOCALAPPDATA\MailHub\bin\mailhub-mcp.exe", "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe")) {
      if (-not (Test-Path $f)) { throw "missing file: $f" }
    }
+   Write-Host "MailHub $($manifest.version) installed OK"
    ```
 
    上面的脚本刻意只用 ASCII：Windows PowerShell 5.1 会把**无 BOM 的 UTF-8** .ps1 按 ANSI/GBK 解码，脚本里的中文会把引号「吃掉」直接语法错误（记事本、VS Code 默认都是无 BOM）。你自己写 .ps1 时同样要么只用 ASCII，要么保存成带 BOM 的 UTF-8。报错文案是英文不影响排障，语义与正文说明一一对应。
 
 3. **等待安装结束并检查文件。** 默认安装目录是 `%LOCALAPPDATA%\MailHub`；检查 `MailHub.exe`、`bin\mailhub-mcp.exe` 和 `bin\mailhub-onboard.exe` 都存在。若安装到自定义目录，把 `MAILHUB_HOME` 设为包含 `MailHub.exe` 的目录；后续 MCP command 也要用该目录里的 `bin\mailhub-mcp.exe`。
 4. **先准备目标 AI 助手。** 目标 Agent 必须已安装，并至少启动/登录过一次，使它的用户配置或 DSH profile 已创建。否则接入程序会提示找不到配置；先完成 Agent 的首次启动，再继续。接入程序支持 `zcode`、`workbuddy`、`dsh`、`codex`。
-5. **先演练再写入。** 在 PowerShell 里用 exe 的完整路径运行 `agents`，再对目标 Agent 运行 `install-and-configure <agent> --dry-run`。把将要改动的配置展示给用户，取得明确同意后，才用同一命令加 `--confirm`。不使用 bare `mailhub-onboard`，除非用户已把安装目录的 `bin` 加入 PATH。
+5. **先演练再写入。** 在 PowerShell 里用 exe 的完整路径运行 `agents`，再对目标 Agent 运行 `install-and-configure <agent> --dry-run`，把将要改动的配置原样展示给用户。第 1 步的许可已覆盖写配置时，展示 dry-run 后直接加 `--confirm` 执行，不用再问一遍；dry-run 显示的内容和许可时说好的不一致（比如要覆盖已有配置、指向别的安装目录），就停下来重新确认。不使用 bare `mailhub-onboard`，除非用户已把安装目录的 `bin` 加入 PATH。
 6. **完成 Agent 自己的激活步骤。** 按下表重启/信任/安装 DSH bundle，然后检查工具列表并做一次只读 `mail_accounts` 调用（ZCode 通常当前会话即可见，没有再重载会话；WorkBuddy、DSH、Codex 要新建会话后再查）。
-7. **添加邮箱账号。** MCP 工具可用后，先经用户同意再通过 `mail_account_add` 添加邮箱和授权码。授权码由 MailHub 存进 Windows 凭据管理器；不要放进会话摘要或日志。
+7. **添加邮箱账号。** 优先请用户在 MailHub 界面里添加（设置 → 账号 → 添加邮箱），授权码不经过对话，不会留在会话记录里。用户明确想让 Agent 代填时，才经用户同意后用 `mail_account_add` 传邮箱和授权码。授权码由 MailHub 存进 Windows 凭据管理器；不要放进会话摘要或日志；走对话传授权码的话，提醒用户之后可以在界面或工具里换掉。
 
 PowerShell 命令示例（把 `zcode` 换成 `workbuddy`、`dsh` 或 `codex`）：
 
@@ -86,7 +96,7 @@ $onboard = "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe"
 }
 ```
 
-MailHub 安装完成后不必手动打开；MCP 首次调用会尝试在后台启动 MailHub，通常最多等待约 30 秒。首次调用需要本机端口 `41965` 可用。工具出现后，按 Agent 对应步骤重新启动/信任并检查工具列表（ZCode 当前会话通常即可，其他客户端新建会话）；只看到配置文件写入或 `verify --live` 成功，不代表当前会话已经加载。
+MailHub 安装完成后不必手动打开；MCP 首次调用会尝试在后台启动 MailHub 并等到就绪再返回（通常几秒，慢机器冷启动最多等约 60 秒），没等到会明确提示「请重试」，重试一次即可。首次调用需要本机端口 `41965` 可用。工具出现后，按 Agent 对应步骤重新启动/信任并检查工具列表（ZCode 当前会话通常即可，其他客户端新建会话）；只看到配置文件写入或 `verify --live` 成功，不代表当前会话已经加载。
 
 **说明**：
 

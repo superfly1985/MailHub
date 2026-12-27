@@ -14,3 +14,10 @@
     DetailPrint "已清理系统凭据与注册表项；用户数据已保留，位置见 $TEMP\MailHub-uninstall-info.txt"
   ${EndIf}
 !macroend
+
+; 安装完成后把卸载登记项写规范：模板给 InstallLocation 带引号（用户照着找自定义目录会踩坑），
+; DisplayVersion 在老版本覆盖安装/升级链路上可能残留旧值
+!macro NSIS_HOOK_POSTINSTALL
+  WriteRegStr SHCTX "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr SHCTX "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
+!macroend

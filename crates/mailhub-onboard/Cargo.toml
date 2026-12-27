@@ -15,3 +15,6 @@ windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Securit
 
 [package.metadata.notes]
 note = "serde_json 开了 preserve_order：改 ZCode 配置时保持原有键序，避免整份文件重排。只单独构建本包时生效。"
+
+[build-dependencies]
+winresource = "0.1"

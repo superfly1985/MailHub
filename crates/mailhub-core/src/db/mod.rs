@@ -288,7 +288,8 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             minimize_to_tray: true,
-            autostart: false,
+            // 默认开机自启（0.5.5 测试后用户要求）：不弹窗安静待托盘，MCP 首调不用等拉起
+            autostart: true,
             reading_pane: default_reading_pane(),
             mark_read_on_open: true,
             mark_read_delay_ms: default_mark_read_delay_ms(),

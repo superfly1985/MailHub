@@ -27,12 +27,18 @@ fn missing_tools(tools: &[String]) -> Vec<&'static str> {
 }
 
 pub fn probe(exe: &Path, live: bool) -> Probe {
-    let mut child = match Command::new(exe)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    {
+    let mut cmd = Command::new(exe);
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    if !live {
+        // 探测只是 initialize + tools/list，用不到真实数据目录；但 MCP 子进程启动时会
+        // 初始化数据路径（logs/mcp.log、mail/files/tmp），不隔离的话 check/dry-run
+        // 就会往安装目录里建这些目录，让「演练不写入」变得不准确（0.5.5 测试报告 P2-4）。
+        // 临时目录一次一清，live 探测要连真实主程序，不能用假目录
+        let scratch = std::env::temp_dir().join(format!("mailhub-probe-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&scratch);
+        cmd.env("MAILHUB_DATA_DIR", &scratch);
+    }
+    let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
             return Probe { ok: false, version: String::new(), tools: Vec::new(), live_ok: None, error: Some(format!("无法启动 {}: {e}", exe.display())) }
@@ -131,6 +137,11 @@ pub fn probe(exe: &Path, live: bool) -> Probe {
     // 探测对象是 MCP 子进程，直接结束它；它拉起的主程序托盘进程不受影响
     let _ = child.kill();
     let _ = child.wait();
+    // 非 live 探测的隔离临时目录顺手清掉；live 探测没有建过临时目录
+    if !live {
+        let scratch = std::env::temp_dir().join(format!("mailhub-probe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
     match result {
         Ok(p) => p,
         Err(e) => Probe { ok: false, version: String::new(), tools: Vec::new(), live_ok: None, error: Some(e) },

@@ -18,8 +18,9 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(120);
 const READ_TIMEOUT: Duration = Duration::from_secs(200);
 /// 发送、全量同步、导入导出
 const SLOW_TIMEOUT: Duration = Duration::from_secs(600);
-/// 拉起主程序后最多等这么久
-const START_TIMEOUT: Duration = Duration::from_secs(30);
+/// 拉起主程序后最多等这么久。开机后第一次冷启动要过杀毒扫描和库恢复，
+/// 30 秒在慢机器上不够（实测出现过刚好卡在 30 秒报错、下一次调用就正常的情况）
+const START_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Clone)]
 pub struct Hub {
@@ -121,10 +122,21 @@ impl Hub {
         self.ensure().await?;
         match self.once(method.clone(), path, body, timeout).await {
             Err(Failure::Gone(msg)) => {
-                // 主程序中途重启过，端口和令牌都换了：重连一次再试
-                *self.info.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                self.ensure().await.map_err(|_| gone(&msg))?;
-                Ok(self.once(method, path, body, timeout).await?)
+                // 主程序中途重启过，端口和令牌都换了：重连一次再试。
+                // 刚重启的实例可能还没把新的 runtime.json 写完整，第一次重连可能
+                // 还是撞上旧文件，所以连试两轮，每轮都重新拉起并等就绪
+                let mut last = msg;
+                for _ in 0..2 {
+                    *self.info.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    if let Ok(()) = self.ensure().await {
+                        match self.once(method.clone(), path, body, timeout).await {
+                            Ok(value) => return Ok(value),
+                            Err(Failure::Gone(m)) => last = m,
+                            Err(e @ Failure::Api(_)) => return Err(e.into()),
+                        }
+                    }
+                }
+                Err(gone(&last))
             }
             other => Ok(other?),
         }
@@ -163,7 +175,10 @@ impl Hub {
 }
 
 fn gone(msg: &str) -> ErrorData {
-    ErrorData::internal_error(format!("{msg}。请确认 MailHub 已打开（托盘里有图标）"), None)
+    ErrorData::internal_error(
+        format!("{msg}。请等几秒重试一次；若托盘里有 MailHub 图标但仍然报错，打开 MailHub 主窗口看看状态"),
+        None,
+    )
 }
 
 /// 接口返回的错误体是 `{"kind", "message"}`，也可能是一行纯文本；参数问题算调用方错误，其余带上传给 agent

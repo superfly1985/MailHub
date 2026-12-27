@@ -1732,7 +1732,7 @@ th { background: #eef0f3; }
 <p>Agent 必须对比主站清单的 <code>platforms["windows-x86_64"].sha256</code> 与本机 <code>Get-FileHash -Algorithm SHA256</code> 结果，一致才可运行安装包；再用主站同目录的 <code>.sha256</code> 校验文件交叉核对一次（建议项）。GitHub 兜底源的核对只在能访问时做，连不上说明原因后继续，不算失败。安装后检查 <code>MailHub.exe</code>、<code>bin\mailhub-mcp.exe</code> 和 <code>bin\mailhub-onboard.exe</code> 存在。若缺 WebView2，安装器需从 Microsoft 下载 Runtime。</p>
 <p>安装包未做 Authenticode 发布者签名，Windows 可能提示“未知发布者”；以 SHA-256 核对结果为准。清单里的 <code>signature</code> 字段和 Release 资产里的 <code>.sig</code> 文件是客户端自动更新协议内部使用的，安装校验用不到，也不要为此安装 minisign 之类的工具。</p>
 <p>目标 AI 助手也必须已安装并至少启动/登录过一次。用 <code>%LOCALAPPDATA%\MailHub\bin\mailhub-onboard.exe</code> 完整路径运行 <code>agents</code> 和 <code>install-and-configure &lt;agent&gt; --dry-run</code>；展示变更并再次取得用户明确同意后，再加 <code>--confirm</code> 写配置。接着按 Agent 专属步骤重启、信任或安装 DSH bundle，再在新会话确认工具列表并做一次只读调用。完整 PowerShell 步骤见 <a href="/docs.md">Markdown 从零接入指南</a>。</p>
-<p>若不使用接入程序，可在 MailHub 的“设置 → MCP 接入”复制配置；各 Agent 配置格式不同，完整示例见 <a href="/docs.md">Markdown 指南</a>。首次 MCP 调用会尝试在后台拉起 MailHub，启动约需最多 30 秒，且本机端口 <code>41965</code> 必须可用。</p>
+<p>若不使用接入程序，可在 MailHub 的“设置 → MCP 接入”复制配置；各 Agent 配置格式不同，完整示例见 <a href="/docs.md">Markdown 指南</a>。首次 MCP 调用会尝试在后台拉起 MailHub 并等就绪再返回（慢机器冷启动最多等约 60 秒，没等到会提示重试），且本机端口 <code>41965</code> 必须可用。</p>
 
 <h2>工具总览（13 个）</h2>
 <table>

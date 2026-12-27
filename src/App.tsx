@@ -5,6 +5,7 @@ import { ReadingPane } from "./components/ReadingPane";
 import { SettingsModal } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
 import { Toasts } from "./components/ui";
+import { Welcome } from "./components/Welcome";
 import { cn } from "./lib/cn";
 import { useAppEvents } from "./lib/events";
 import { loadPref, savePref } from "./lib/prefs";
@@ -35,12 +36,13 @@ export default function App() {
     return () => clearTimeout(t);
   }, []);
 
-  // 第一次打开、一个账号都没有：直接带到添加页
+  // 第一次打开、一个账号都没有：先给云端账号的注册/登录引导（添加邮箱和跳过都在引导里）
+  const [welcomeOpen, setWelcomeOpen] = useState(false);
   useEffect(() => {
     if (greeted.current || !accounts.isSuccess) return;
     if (accounts.data.length === 0) {
       greeted.current = true;
-      useUi.getState().openSettings("accounts");
+      setWelcomeOpen(true);
     }
   }, [accounts.isSuccess, accounts.data]);
 
@@ -59,6 +61,7 @@ export default function App() {
         <Stats />
       )}
       <SettingsModal />
+      <Welcome open={welcomeOpen} onClose={() => setWelcomeOpen(false)} />
       <Toasts />
     </div>
   );
