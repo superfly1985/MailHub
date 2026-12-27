@@ -52,11 +52,77 @@ impl MailTools {
 impl MailTools {
     #[tool(
         name = "mail_accounts",
-        description = "列出已挂接的邮箱账号：连接状态、未读数、各自的文件夹。其它工具要用的 account_id、folder_id 都从这里拿。",
+        description = "列出已挂接的邮箱账号：连接状态、未读数、是否已保存授权码（has_credentials）、各自的文件夹。其它工具要用的 account_id、folder_id 都从这里拿。",
         annotations(read_only_hint = true)
     )]
     async fn accounts(&self) -> Result<String, ErrorData> {
         self.list_accounts().await
+    }
+
+    #[tool(
+        name = "mail_account_add",
+        description = "添加或更新邮箱账号：邮箱地址 + 授权码（服务商设置里生成的客户端授权码，不是网页登录密码）。服务商和服务器参数按邮箱自动识别，一般不用填；保存后默认测试收发连接（不会发邮件）。授权码交给 MailHub 存进 Windows 凭据管理器，本工具的返回不含授权码。邮箱已存在时不动它，返回 status=exists；要更新授权码先征得用户同意，再带 update=true 重新调用。",
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false)
+    )]
+    async fn account_add(&self, Parameters(a): Parameters<AccountAddArgs>) -> Result<String, ErrorData> {
+        let email = a.email.trim().to_string();
+        if email.is_empty() || !email.contains('@') {
+            return Err(invalid("需要有效的邮箱地址 email"));
+        }
+        if a.auth_code.trim().is_empty() {
+            return Err(invalid("需要邮箱授权码 auth_code（在邮箱设置里生成，不是网页登录密码）"));
+        }
+        // 显式给了不认识的服务商 id 就拦下，免得被当成自定义服务器还要求补服务器参数
+        if let Some(p) = a.provider.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+            let presets: Vec<Value> = self.hub.get("/presets").await?.as_array().cloned().unwrap_or_default();
+            let known = presets.iter().any(|preset| preset["id"].as_str() == Some(p));
+            if !known {
+                let ids: Vec<&str> = presets.iter().filter_map(|preset| preset["id"].as_str()).collect();
+                return Err(invalid(format!("不认识的服务商 {p}。可用：{}", ids.join("、"))));
+            }
+        }
+        let list: Vec<Value> = self.hub.get("/accounts").await?.as_array().cloned().unwrap_or_default();
+        let existing = find_account_by_email(&list, &email);
+        if let Some(cur) = existing.filter(|_| !a.update.unwrap_or(false)) {
+            return Ok(fmt::to_text(&json!({
+                "status": "exists",
+                "account_id": cur["id"],
+                "email": cur["email"],
+                "label": cur["label"],
+                "has_credentials": cur["has_password"],
+                "提示": "这个邮箱已经挂接，没有做任何改动。要更新授权码，先向用户确认，再用相同参数加 update=true 重新调用",
+            })));
+        }
+        let body = account_body(&a, existing.and_then(|cur| cur["id"].as_str()));
+        let saved = self.hub.post("/accounts", Some(&body)).await?;
+        let mut out = json!({
+            "ok": true,
+            "status": if existing.is_some() { "updated" } else { "created" },
+            "account_id": saved["id"],
+            "email": saved["email"],
+            "label": saved["label"],
+            "provider": saved["provider"],
+            "is_default": saved["is_default"],
+        });
+        if a.test.unwrap_or(true) {
+            // 授权码已经存好，测试只报账号 id，主程序会用保存的凭据去连
+            let result = self.hub.post_slow("/accounts/test", Some(&json!({ "id": saved["id"] }))).await?;
+            let imap_ok = result["imap"].is_null();
+            let smtp_ok = result["smtp"].is_null();
+            out["test"] = json!({
+                "imap_ok": imap_ok,
+                "smtp_ok": smtp_ok,
+                "imap_error": result["imap"],
+                "smtp_error": result["smtp"],
+                "hint": result["hint"],
+            });
+            if !(imap_ok && smtp_ok) {
+                out["提示"] = json!(
+                    "账号已保存，但收发连接没有全通过：把 test 里的报错和 hint 转告用户，检查授权码或服务器参数；修正后可再调本工具更新"
+                );
+            }
+        }
+        Ok(fmt::to_text(&out))
     }
 
     #[tool(
@@ -509,7 +575,7 @@ impl MailTools {
 #[tool_handler(
     router = self.tool_router,
     name = "mailhub-mcp",
-    instructions = "MailHub 是本机的邮件客户端。这些工具读写的是它已同步到本地的邮件；发送、标记、删除、移动会同步到邮箱服务器。\n常用流程：\n1. 找邮件：mail_list（按文件夹翻）或 mail_search（关键字、发件人、日期），拿到邮件 id\n2. 读邮件：mail_read(id)，不会标成已读\n3. 回信：mail_send(reply_to=id)；发新邮件：mail_send(to=[...])\n4. 附件：mail_read 里的 attachments[].id → mail_save_attachment(attachment_id) 得到本地路径\n5. 账号、文件夹 id：mail_accounts；不指定 account_id 时用默认账号\n6. 联系人：mail_contacts(action=\"list\", search=...) 把名字换成邮箱\n本地只搜得到已同步的邮件；要最新的先调 mail_sync。"
+    instructions = "MailHub 是本机的邮件客户端。这些工具读写的是它已同步到本地的邮件；发送、标记、删除、移动会同步到邮箱服务器。\n常用流程：\n1. 找邮件：mail_list（按文件夹翻）或 mail_search（关键字、发件人、日期），拿到邮件 id\n2. 读邮件：mail_read(id)，不会标成已读\n3. 回信：mail_send(reply_to=id)；发新邮件：mail_send(to=[...])\n4. 附件：mail_read 里的 attachments[].id → mail_save_attachment(attachment_id) 得到本地路径\n5. 账号、文件夹 id：mail_accounts；不指定 account_id 时用默认账号\n6. 添加/更新邮箱账号：mail_account_add（用户提供邮箱地址和授权码；授权码只进 Windows 凭据管理器，不要让用户发在聊天记录里，也不要写进记忆或日志）\n7. 联系人：mail_contacts(action=\"list\", search=...) 把名字换成邮箱\n本地只搜得到已同步的邮件；要最新的先调 mail_sync。"
 )]
 impl ServerHandler for MailTools {}
 
@@ -563,5 +629,102 @@ impl MailTools {
         Ok(all.as_array().and_then(|l| {
             l.iter().find(|c| c["email"].as_str().is_some_and(|e| e.eq_ignore_ascii_case(email))).cloned()
         }))
+    }
+}
+
+/// 账号列表里邮箱相同的已有账号（不区分大小写）
+fn find_account_by_email<'a>(list: &'a [Value], email: &str) -> Option<&'a Value> {
+    list.iter().find(|a| a["email"].as_str().is_some_and(|e| e.eq_ignore_ascii_case(email)))
+}
+
+/// 服务器参数：只有 host/port，安全方式按端口推断（143/587 走 STARTTLS，其余直接 TLS）
+fn server_conf(host: &str, port: u16) -> Value {
+    let security = if port == 143 || port == 587 { "starttls" } else { "ssl" };
+    json!({ "host": host.trim(), "port": port, "security": security, "username": "" })
+}
+
+/// 把调用参数拼成账号接口的请求体。`existing_id` 有值表示更新已有账号（其余设置沿用，只改给了的字段）
+fn account_body(a: &AccountAddArgs, existing_id: Option<&str>) -> Value {
+    let mut body = json!({
+        "id": existing_id,
+        "email": a.email.trim(),
+        "auth_code": a.auth_code.trim(),
+    });
+    if let Some(v) = a.smtp_auth_code.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        body["smtp_auth_code"] = json!(v);
+    }
+    if let Some(v) = a.display_name.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        body["display_name"] = json!(v);
+    }
+    if let Some(v) = a.label.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        body["label"] = json!(v);
+    }
+    if let Some(v) = a.provider.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        body["provider"] = json!(v);
+    }
+    if let Some(host) = a.imap_host.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        body["imap"] = server_conf(host, a.imap_port.unwrap_or(993));
+    }
+    if let Some(host) = a.smtp_host.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        body["smtp"] = server_conf(host, a.smtp_port.unwrap_or(465));
+    }
+    if let Some(v) = a.tls_mode.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        body["tls_mode"] = json!(v);
+    }
+    body
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(email: &str, code: &str) -> AccountAddArgs {
+        AccountAddArgs {
+            email: email.into(),
+            auth_code: code.into(),
+            smtp_auth_code: None,
+            display_name: None,
+            label: None,
+            provider: None,
+            imap_host: None,
+            imap_port: None,
+            smtp_host: None,
+            smtp_port: None,
+            tls_mode: None,
+            test: None,
+            update: None,
+        }
+    }
+
+    #[test]
+    fn duplicate_email_matches_case_insensitively() {
+        let list = [json!({ "id": "a1", "email": "user@163.com" })];
+        assert_eq!(find_account_by_email(&list, "USER@163.com").map(|a| a["id"].clone()), Some(json!("a1")));
+        assert!(find_account_by_email(&list, "other@163.com").is_none());
+    }
+
+    #[test]
+    fn body_only_carries_given_fields() {
+        // 只去空格不转小写：邮箱归一化由主程序的账号接口做
+        let body = account_body(&args("A@163.com ", " code "), None);
+        assert_eq!(body["email"], "A@163.com");
+        assert_eq!(body["auth_code"], "code");
+        assert!(body.get("display_name").is_none());
+        assert!(body.get("provider").is_none());
+        assert!(body.get("imap").is_none());
+        assert!(body.get("tls_mode").is_none());
+    }
+
+    #[test]
+    fn custom_servers_keep_given_ports() {
+        let mut a = args("a@x.com", "code");
+        a.imap_host = Some(" imap.example.com ".into());
+        a.imap_port = Some(143);
+        a.smtp_host = Some("smtp.example.com".into());
+        let body = account_body(&a, Some("a1"));
+        assert_eq!(body["id"], "a1");
+        assert_eq!(body["imap"]["security"], "starttls");
+        assert_eq!(body["smtp"]["port"], 465);
+        assert_eq!(body["smtp"]["security"], "ssl");
     }
 }

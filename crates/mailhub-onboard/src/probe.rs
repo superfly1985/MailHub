@@ -1,0 +1,142 @@
+//! 直接以 stdio 方式探测 `mailhub-mcp.exe`：initialize → tools/list，可选再调一次只读的
+//! mail_accounts。探测只验证协议层和工具清单，不动任何邮件数据。
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+pub struct Probe {
+    pub ok: bool,
+    /// 服务端自报的版本（initialize 结果里的 serverInfo.version）
+    pub version: String,
+    pub tools: Vec<String>,
+    /// `--live` 时用 mail_accounts 做只读冒烟的结果；None = 没测
+    pub live_ok: Option<bool>,
+    pub error: Option<String>,
+}
+
+const PROTO: &str = "2025-06-18";
+
+pub fn probe(exe: &Path, live: bool) -> Probe {
+    let mut child = match Command::new(exe)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            return Probe { ok: false, version: String::new(), tools: Vec::new(), live_ok: None, error: Some(format!("无法启动 {}: {e}", exe.display())) }
+        }
+    };
+
+    // stdout 的读放在独立线程里，主线程用带超时的 channel 收：进程不回话时不至于卡死
+    let (tx, rx) = mpsc::channel::<String>();
+    let mut stdout = child.stdout.take().expect("stdout 已设为 piped");
+    std::thread::spawn(move || {
+        let reader = BufReader::new(&mut stdout);
+        for line in reader.lines() {
+            match line {
+                Ok(l) => {
+                    if tx.send(l).is_err() {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let mut stdin = child.stdin.take().expect("stdin 已设为 piped");
+    let mut send = |req: Value| -> Result<(), String> {
+        stdin
+            .write_all(format!("{req}\n").as_bytes())
+            .and_then(|_| stdin.flush())
+            .map_err(|e| format!("写请求失败: {e}"))
+    };
+
+    let result = (|| -> Result<Probe, String> {
+        send(json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {
+                "protocolVersion": PROTO,
+                "capabilities": {},
+                "clientInfo": { "name": "mailhub-onboard", "version": env!("CARGO_PKG_VERSION") },
+            }
+        }))?;
+        send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))?;
+        send(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}))?;
+
+        let mut version = String::new();
+        let mut tools: Vec<String> = Vec::new();
+        let mut live_ok: Option<bool> = None;
+        let mut live_sent = false;
+        let deadline_init = Duration::from_secs(20);
+        let deadline_list = Duration::from_secs(30);
+        let deadline_live = Duration::from_secs(70);
+
+        while tools.is_empty() || (live && live_ok.is_none()) {
+            let wait = if version.is_empty() {
+                deadline_init
+            } else if live_ok.is_none() && live {
+                deadline_live
+            } else {
+                deadline_list
+            };
+            let line = rx.recv_timeout(wait).map_err(|_| "等待 MCP 响应超时".to_string())?;
+            let v: Value = serde_json::from_str(&line).map_err(|e| format!("响应不是 JSON: {e}"))?;
+            match v["id"].as_i64() {
+                Some(1) => {
+                    version = v["result"]["serverInfo"]["version"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string();
+                }
+                Some(2) => {
+                    tools = v["result"]["tools"]
+                        .as_array()
+                        .map(|list| {
+                            list.iter()
+                                .filter_map(|t| t["name"].as_str().map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    // 工具清单到手后补发只读实调；mail_accounts 不改任何数据，
+                    // 首次调用可能顺带把 MailHub 主程序拉起来（后台托盘）
+                    if live && !live_sent {
+                        live_sent = true;
+                        send(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "mail_accounts", "arguments": {}}}))?;
+                    }
+                }
+                Some(3) => {
+                    live_ok = Some(v["result"]["isError"].as_bool() != Some(true));
+                }
+                _ => {}
+            }
+        }
+        Ok(Probe { ok: !tools.is_empty(), version, tools, live_ok, error: None })
+    })();
+
+    // 探测对象是 MCP 子进程，直接结束它；它拉起的主程序托盘进程不受影响
+    let _ = child.kill();
+    let _ = child.wait();
+    match result {
+        Ok(p) => p,
+        Err(e) => Probe { ok: false, version: String::new(), tools: Vec::new(), live_ok: None, error: Some(e) },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn proto_matches_the_server() {
+        // 和 mailhub-mcp 实现使用的协议版本保持一致；对不上时握手会失败
+        assert_eq!(PROTO, "2025-06-18");
+    }
+}

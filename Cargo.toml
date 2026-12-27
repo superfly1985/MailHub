@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/mailhub-core", "crates/mailhub-mcp", "crates/mailhub-backupd", "src-tauri"]
+members = ["crates/mailhub-core", "crates/mailhub-mcp", "crates/mailhub-backupd", "crates/mailhub-onboard", "src-tauri"]
 
 [workspace.package]
 version = "0.4.1"

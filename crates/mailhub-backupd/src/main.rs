@@ -762,6 +762,15 @@ async fn docs_page() -> Html<&'static str> {
     Html(DOCS_HTML)
 }
 
+/// GET /docs.md：同一份文档的原始 Markdown（编译期直接内嵌仓库 docs/MCP.md），
+/// 给 AI 助手直读，也保证网页和仓库文档至少有一边永远同源。
+async fn docs_markdown() -> impl axum::response::IntoResponse {
+    (
+        [(axum::http::header::CONTENT_TYPE, "text/markdown; charset=utf-8")],
+        DOCS_MD,
+    )
+}
+
 /// GET /admin：登录了出控制台，没登录出登录页。页面本身不带数据，数据走 /admin/api/*。
 async fn admin_page(State(s): S, headers: axum::http::HeaderMap) -> Response {
     if admin_session(&s, &headers).is_some() {
@@ -1545,13 +1554,14 @@ th { background: #eef0f3; }
 <div class="topnav"><a class="brand" href="/"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><rect width="24" height="24" rx="6" fill='#2563eb'/><path d="M5 8.5c0-.8.7-1.5 1.5-1.5h11c.8 0 1.5.7 1.5 1.5v7c0 .8-.7 1.5-1.5 1.5h-11C5.7 17 5 16.3 5 15.5v-7z" fill='#fff'/><path d="M5.5 8.5l6.5 5 6.5-5" stroke='#2563eb' stroke-width="1.4" fill="none"/></svg>MailHub</a><nav><a href="/downloads/">下载</a><a href="/docs" class="on">文档</a><a href="/admin">管理</a></nav></div>
 <main>
 <h1>MailHub MCP 使用说明</h1>
-<p class="meta">MailHub 是 Windows 本机邮件客户端。本页写给 AI 助手看：接入 MCP 后可以做什么、每个工具怎么传参。</p>
+<p class="meta">MailHub 是 Windows 本机邮件客户端。本页写给 AI 助手看：接入 MCP 后可以做什么、每个工具怎么传参。AI 直读的 Markdown 版在 <a href="/docs.md">/docs.md</a>。</p>
 
 <h2>是什么与数据边界</h2>
-<p>MailHub 自带一个 MCP 服务（<code>mailhub-mcp</code>），AI 助手接入后可以：列邮件、搜邮件、读信、发信、标记/移动/删除、管理联系人和邮件组、看统计、立即同步、管理云端备份。</p>
-<p><strong>数据边界</strong>：MCP 只连本机回环地址（127.0.0.1）上的 MailHub，邮件数据不出这台电脑。邮箱授权码始终留在 MailHub 里，不会暴露给 AI 助手。发送、标记、删除等操作会同步到邮箱服务器，其余操作都只动本地数据库。</p>
+<p>MailHub 自带一个 MCP 服务（<code>mailhub-mcp</code>），AI 助手接入后可以：列邮件、搜邮件、读信、发信、标记/移动/删除、添加/更新邮箱账号、管理联系人和邮件组、看统计、立即同步、管理云端备份。</p>
+<p><strong>数据边界</strong>：MCP 只连本机回环地址（127.0.0.1）上的 MailHub，邮件数据不出这台电脑。邮箱授权码由 MailHub 存进 Windows 凭据管理器，工具的返回和日志都不带授权码。发送、标记、删除等操作会同步到邮箱服务器，其余操作都只动本地数据库。</p>
 
 <h2>安装</h2>
+<p>最省事的接入方式：把本页地址发给 AI 助手，让它运行随安装包附带的接入程序 <code>mailhub-onboard.exe</code>（在 MailHub 安装目录的 <code>bin\</code> 里，和 mailhub-mcp.exe 同目录）——先 <code>--dry-run</code> 展示变更，你确认后 <code>--confirm</code> 写入，见下文“按 Agent 接入”。没有接入程序时按下面手动配置：</p>
 <ol>
 <li>安装并打开 MailHub（安装后路径一般是 <code>C:\Users\&lt;用户名&gt;\AppData\Local\MailHub\</code>）。</li>
 <li>把下面的配置加到 AI 助手的 MCP 设置里：</li>
@@ -1563,15 +1573,16 @@ th { background: #eef0f3; }
 }</code></pre>
 <ul>
 <li>MailHub 没开也没关系，助手第一次调用工具时会自动把它拉起来（后台运行，不弹窗），最小化到托盘即可。</li>
-<li>账号要先在 MailHub 里添加好（填邮箱 + 授权码）。</li>
+<li>账号可以让助手用 <code>mail_account_add</code> 直接添加（用户提供邮箱和授权码），也可以在 MailHub 里添加（设置 → 账号）。</li>
 <li>本地只搜得到已同步下来的邮件，要最新邮件先调 <code>mail_sync</code>。</li>
 <li><code>mailhub-mcp</code> 读 MailHub 数据目录 <code>runtime.json</code> 里的端口和令牌来回环地址通信，令牌每次启动随机生成，不要外传。</li>
 </ul>
 
-<h2>工具总览（12 个）</h2>
+<h2>工具总览（13 个）</h2>
 <table>
 <tr><th>工具</th><th>用途</th></tr>
-<tr><td><code>mail_accounts</code></td><td>列出邮箱账号、连接状态、未读数、文件夹（拿 account_id / folder_id）</td></tr>
+<tr><td><code>mail_accounts</code></td><td>列出邮箱账号、连接状态、是否已存授权码、未读数、文件夹（拿 account_id / folder_id）</td></tr>
+<tr><td><code>mail_account_add</code></td><td>添加/更新邮箱账号（邮箱 + 授权码），保存后测收发连接</td></tr>
 <tr><td><code>mail_list</code></td><td>按文件夹列邮件，最新在前</td></tr>
 <tr><td><code>mail_search</code></td><td>全文搜索，支持 from: to: after: 等写法</td></tr>
 <tr><td><code>mail_read</code></td><td>读一封邮件的正文和附件列表（不会标成已读）</td></tr>
@@ -1610,7 +1621,24 @@ mail_send   { "bcc": ["a@x.com", "b@x.com"], "subject": "通知", "text": "..." 
 
 <h2>工具参数速查</h2>
 <h3>mail_accounts</h3>
-<p>无参数。返回每个账号的 <code>id</code>、邮箱、连接状态、未读数和文件夹列表（文件夹含 <code>id</code> 和显示名）。其它工具要用的 <code>account_id</code>、<code>folder_id</code> 都从这里拿。</p>
+<p>无参数。返回每个账号的 <code>id</code>、邮箱、连接状态、<code>has_credentials</code>（是否已保存授权码）、未读数和文件夹列表（文件夹含 <code>id</code> 和显示名）。其它工具要用的 <code>account_id</code>、<code>folder_id</code> 都从这里拿。<code>has_credentials</code> 为 false 多半是云端恢复过但本机还没填授权码，用 <code>mail_account_add</code> 补上即可。</p>
+
+<h3>mail_account_add</h3>
+<p>添加或更新邮箱账号。授权码由 MailHub 存进 Windows 凭据管理器；返回不含授权码。</p>
+<table>
+<tr><th>参数</th><th>说明</th></tr>
+<tr><td><code>email</code></td><td>邮箱地址（必填）</td></tr>
+<tr><td><code>auth_code</code></td><td>邮箱授权码（必填；服务商设置里生成的客户端授权码，不是网页登录密码）</td></tr>
+<tr><td><code>smtp_auth_code</code></td><td>SMTP 授权码，仅收发授权码不同时填</td></tr>
+<tr><td><code>display_name</code> / <code>label</code></td><td>发件显示名 / 侧栏短名字，不填自动取邮箱前缀</td></tr>
+<tr><td><code>provider</code></td><td>服务商 id（163、qq、sina、139、custom 等）；不填按邮箱自动识别</td></tr>
+<tr><td><code>imap_host</code> / <code>imap_port</code></td><td>自定义 IMAP 服务器，端口默认 993（143 按 STARTTLS）</td></tr>
+<tr><td><code>smtp_host</code> / <code>smtp_port</code></td><td>自定义 SMTP 服务器，端口默认 465（587 按 STARTTLS）</td></tr>
+<tr><td><code>tls_mode</code></td><td>strict（默认）/ compat（放宽主机名校验，网易节点池）/ insecure（仅自签服务器）</td></tr>
+<tr><td><code>test</code></td><td>保存后是否测试收发连接，默认 true；测试不发送邮件</td></tr>
+<tr><td><code>update</code></td><td>邮箱已存在时是否更新授权码；必须先征得用户同意才能传 true</td></tr>
+</table>
+<p>邮箱已存在时不做任何改动，返回 <code>status: "exists"</code> 和现有账号信息，助手应先问用户是否更新授权码。保存成功但连接测试没全过时，账号会保留，返回里带 <code>test.imap_error</code> / <code>test.smtp_error</code> 和 <code>hint</code>。</p>
 
 <h3>mail_list</h3>
 <table>
@@ -1673,9 +1701,25 @@ mail_send   { "bcc": ["a@x.com", "b@x.com"], "subject": "通知", "text": "..." 
 <p><code>action</code>：<code>status</code>（登录和同步状态）| <code>register</code>（注册云端账号并开始备份）| <code>login</code>（换电脑后在本机登录已有账号）| <code>logout</code> | <code>upload</code>（立即上传）| <code>restore</code>（把服务器备份恢复到本机）| <code>change_password</code> | <code>unlink</code>（删除云端账号）。</p>
 <p>备份是零知识的：服务器只存密文，密码不出本机。恢复时本机已有的数据按邮箱对账号合并、通讯录取并集，不会覆盖丢失。</p>
 
+<h2>按 Agent 接入（四家均已真机验证，2026-12-27）</h2>
+<p>接入程序 <code>mailhub-onboard.exe</code>（和 mailhub-mcp.exe 同目录，随安装包发布）可以自动完成下面这些配置；这里同时给出手动做法。各家的 <code>command</code> 都要按本机实际安装位置生成，不要照抄示例路径。</p>
+<table>
+<tr><th>Agent</th><th>配置方式</th><th>生效步骤</th></tr>
+<tr><td>ZCode</td><td>用户配置 <code>~/.zcode/cli/config.json</code> 的 <code>mcp.servers.mailhub</code>，值 <code>{"type": "stdio", "command": "&lt;exe 路径&gt;"}</code>；接入 Skill 装到 <code>~/.zcode/skills/mailhub/</code></td><td>重启或重载会话</td></tr>
+<tr><td>WorkBuddy</td><td>用户级 <code>~/.workbuddy/mcp.json</code>：<code>mcpServers.mailhub = {"command": "&lt;exe 路径&gt;"}</code>（默认是空数组，要换成对象）；Skill 装到 <code>~/.workbuddy/skills/mailhub/</code></td><td>托盘完全退出重启 → 面板里点“信任” → 新建会话；列表只在启动时读一次</td></tr>
+<tr><td>DeepSeekHarness</td><td>接入程序生成“纯配置 bundle”文件夹（cordis.patch.yml 插入官方 <code>@deepseek-ai/dsh-mcp-client</code>，stdio，<code>serverName: mailhub</code>，<code>toolCallTimeoutMs: 660000</code>、<code>failOnStartupError: true</code>）</td><td>在 DSH 插件管理里安装该文件夹后重启；工具名前缀 <code>mcp__mailhub__</code>；DSH 不读 MCP 只读/破坏性标注，发信删除前的确认靠提示词</td></tr>
+<tr><td>Codex</td><td>官方命令 <code>codex mcp add mailhub -- "&lt;exe 路径&gt;"</code>（写入 <code>~/.codex/config.toml</code>）；已有条目先 <code>codex mcp get mailhub</code> 核对</td><td>完全退出重开 Codex 并新建会话；<code>codex mcp list</code> 查状态</td></tr>
+</table>
+<p>接入程序用法（先演练再写入）：</p>
+<pre><code>mailhub-onboard agents
+mailhub-onboard install-and-configure &lt;agent&gt; --dry-run   # 把输出给用户确认
+mailhub-onboard install-and-configure &lt;agent&gt; --confirm   # 确认后写入，原配置自动备份
+mailhub-onboard verify all --live                          # 只读验证（不发邮件）</code></pre>
+
 <h2>安全与隐私</h2>
 <ul>
 <li>MCP 与 MailHub 之间只在 <code>127.0.0.1</code> 通信，带启动时随机生成的令牌；令牌和授权码都不要写进日志或对话。</li>
+<li>邮箱授权码只通过 <code>mail_account_add</code> 交给 MailHub 存进系统凭据库；工具返回和日志不带授权码，也不要把它写进记忆、会话摘要或日志。</li>
 <li><code>mail_send</code> 会真实发出邮件，AI 助手发信前建议向用户确认收件人和内容。</li>
 <li><code>mail_manage</code> 的 <code>delete_forever</code> 不可恢复，删除类操作同样建议先确认。</li>
 </ul>
@@ -1684,6 +1728,8 @@ mail_send   { "bcc": ["a@x.com", "b@x.com"], "subject": "通知", "text": "..." 
 </html>
 "#;
 
+/// /docs.md：和 /docs 同内容的 Markdown 原文，编译期内嵌仓库 docs/MCP.md，给 AI 直读
+const DOCS_MD: &str = include_str!("../../../docs/MCP.md");
 
 /// GET /：产品主页，三个入口（下载/文档/管理），版本徽标和运行状态走 fetch。
 const HOME_HTML: &str = r#"<!doctype html>
@@ -1745,7 +1791,7 @@ main { max-width: 860px; margin: 0 auto; padding: 40px 24px 60px; }
   <a class="card" href="/docs">
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
     <h2>MCP 文档</h2>
-    <p>把 MailHub 接入 AI 助手：收发、检索、群发、统计的 12 个工具完整说明，可以直接把链接发给 AI 自己读。</p>
+    <p>把 MailHub 接入 AI 助手：收发、检索、群发、统计、添加邮箱账号的 13 个工具完整说明，可以直接把链接发给 AI 自己读。</p>
     <span class="go">查看文档 →</span>
   </a>
   <a class="card" href="/admin">
@@ -1777,6 +1823,7 @@ fn router(svc: Arc<Svc>) -> Router {
         .route("/", get(home_page))
         .route("/health", get(health))
         .route("/docs", get(docs_page))
+        .route("/docs.md", get(docs_markdown))
         .route("/v1/register", post(register))
         .route("/v1/login", post(login))
         .route("/v1/login/params", get(login_params))

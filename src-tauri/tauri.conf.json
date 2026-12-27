@@ -31,7 +31,8 @@
     "active": true,
     "targets": ["nsis"],
     "resources": {
-      "../target/release/mailhub-mcp.exe": "bin/mailhub-mcp.exe"
+      "../target/release/mailhub-mcp.exe": "bin/mailhub-mcp.exe",
+      "../target/release/mailhub-onboard.exe": "bin/mailhub-onboard.exe"
     },
     "icon": [
       "icons/32x32.png",

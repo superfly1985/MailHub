@@ -180,6 +180,8 @@ pub fn accounts(list: &[Value], folders_by_account: &[(String, Vec<Value>)]) -> 
                 "provider": a["provider"],
                 "is_default": flag(a, "is_default"),
                 "enabled": flag(a, "enabled"),
+                // false = 云端恢复过但本机还没存授权码，连不上多半是这个原因
+                "has_credentials": flag(a, "has_password"),
                 "state": a["status"]["state"],
                 "status_message": a["status"]["message"],
                 "unread": a["unread"],
@@ -248,6 +250,20 @@ mod tests {
         let cut: Value = serde_json::from_str(&detail(&message(), 2, false)).unwrap();
         assert_eq!(cut["body_truncated"], true);
         assert_eq!(cut["body_chars"], full["body_chars"]);
+    }
+
+    #[test]
+    fn accounts_show_credential_state() {
+        let a = json!({
+            "id": "a1", "email": "a@163.com", "label": "a", "display_name": "甲",
+            "provider": "163", "is_default": true, "enabled": true,
+            "status": { "state": "idle" }, "unread": 2, "has_password": true,
+        });
+        let out: Value = serde_json::from_str(&accounts(&[a], &[])).unwrap();
+        assert_eq!(out["default_account_id"], "a1");
+        assert_eq!(out["accounts"][0]["has_credentials"], true);
+        // 没同步过的账号：空字段直接省掉
+        assert!(out["accounts"][0].get("last_sync").is_none());
     }
 
     #[test]

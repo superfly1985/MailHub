@@ -199,6 +199,47 @@ pub struct SaveAttachmentArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct AccountAddArgs {
+    /// 邮箱地址
+    pub email: String,
+    /// 邮箱授权码（在邮箱服务商设置里生成的客户端授权码，不是网页登录密码）
+    pub auth_code: String,
+    /// SMTP 授权码：只有收发使用不同授权码时才填（多数服务商不用）
+    #[serde(default)]
+    pub smtp_auth_code: Option<String>,
+    /// 发件时的显示名；不填用邮箱 @ 前的部分
+    #[serde(default)]
+    pub display_name: Option<String>,
+    /// 账号在侧栏显示的短名字；不填自动取邮箱前缀
+    #[serde(default)]
+    pub label: Option<String>,
+    /// 服务商 id（163、qq、sina、139、custom 等）；不填按邮箱地址自动识别
+    #[serde(default)]
+    pub provider: Option<String>,
+    /// 自定义 IMAP 服务器地址（服务商改了服务器或用自建服务器时才填）
+    #[serde(default)]
+    pub imap_host: Option<String>,
+    /// 自定义 IMAP 端口，默认 993；143 会按 STARTTLS 处理
+    #[serde(default)]
+    pub imap_port: Option<u16>,
+    /// 自定义 SMTP 服务器地址
+    #[serde(default)]
+    pub smtp_host: Option<String>,
+    /// 自定义 SMTP 端口，默认 465；587 会按 STARTTLS 处理
+    #[serde(default)]
+    pub smtp_port: Option<u16>,
+    /// 证书校验：strict 严格（默认）| compat 放宽主机名校验（网易节点池这类）| insecure 不校验（仅公司自签服务器）
+    #[serde(default)]
+    pub tls_mode: Option<String>,
+    /// 保存后是否测试收发连接，默认 true；测试不会发送邮件
+    #[serde(default)]
+    pub test: Option<bool>,
+    /// 邮箱已存在时是否更新它的授权码；必须先征得用户同意才能传 true
+    #[serde(default)]
+    pub update: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct BackupArgs {
     /// 操作：status 看登录和同步状态、register 注册云端账号并开始备份、login 在本机登录已有账号（换电脑）、logout 退出登录、upload 立即上传、restore 把服务器上的备份恢复到本机、change_password 改密码、unlink 删除云端账号
     pub action: String,

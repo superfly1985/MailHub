@@ -1,8 +1,8 @@
 # MailHub MCP 使用说明
 
-MailHub 是 Windows 本机邮件客户端。它自带一个 MCP 服务（`mailhub-mcp`），AI 助手接入后可以：列邮件、搜邮件、读信、发信、标记/移动/删除、管理联系人和邮件组、看统计、立即同步、管理云端备份。
+MailHub 是 Windows 本机邮件客户端。它自带一个 MCP 服务（`mailhub-mcp`），AI 助手接入后可以：列邮件、搜邮件、读信、发信、标记/移动/删除、添加/更新邮箱账号、管理联系人和邮件组、看统计、立即同步、管理云端备份。
 
-**数据边界**：MCP 只连本机回环地址（127.0.0.1）上的 MailHub，邮件数据不出这台电脑。邮箱授权码始终留在 MailHub 里，不会暴露给 AI 助手。发送、标记、删除等操作会同步到邮箱服务器，其余操作都只动本地数据库。
+**数据边界**：MCP 只连本机回环地址（127.0.0.1）上的 MailHub，邮件数据不出这台电脑。邮箱授权码由 MailHub 存进 Windows 凭据管理器，工具的返回和日志都不带授权码。发送、标记、删除等操作会同步到邮箱服务器，其余操作都只动本地数据库。
 
 在线版文档（给 AI 助手直接引用）：<https://mailhub-backup.meta-qa.cn/docs>
 
@@ -24,15 +24,16 @@ MailHub 是 Windows 本机邮件客户端。它自带一个 MCP 服务（`mailhu
 **说明**：
 
 - MailHub 没开也没关系，助手第一次调用工具时 `mailhub-mcp` 会自动把它拉起来（后台运行，不弹窗）。最小化到托盘即可。
-- 账号要先在 MailHub 里添加好（设置 → 账号，填邮箱 + 授权码）。
+- 账号可以让助手用 `mail_account_add` 直接添加（用户提供邮箱和授权码），也可以在 MailHub 里添加（设置 → 账号，填邮箱 + 授权码）。
 - 本地只搜得到已同步下来的邮件。要最新邮件先调 `mail_sync`。
 - `mailhub-mcp` 读取 MailHub 数据目录下 `runtime.json` 里的端口和令牌来回环地址通信，这个令牌是每次启动随机生成的，不要外传。
 
-## 工具总览（12 个）
+## 工具总览（13 个）
 
 | 工具 | 用途 |
 |---|---|
-| `mail_accounts` | 列出邮箱账号、连接状态、未读数、文件夹（拿 account_id / folder_id） |
+| `mail_accounts` | 列出邮箱账号、连接状态、是否已存授权码、未读数、文件夹（拿 account_id / folder_id） |
+| `mail_account_add` | 添加/更新邮箱账号（邮箱 + 授权码），保存后测收发连接 |
 | `mail_list` | 按文件夹列邮件，最新在前 |
 | `mail_search` | 全文搜索，支持 from: to: after: 等写法 |
 | `mail_read` | 读一封邮件的正文和附件列表（不会标成已读） |
@@ -91,7 +92,26 @@ mail_contacts { "action": "tag",
 
 ### mail_accounts
 
-无参数。返回每个账号的 `id`、邮箱、连接状态、未读数和文件夹列表（文件夹含 `id` 和显示名）。其它工具要用的 `account_id`、`folder_id` 都从这里拿。
+无参数。返回每个账号的 `id`、邮箱、连接状态、`has_credentials`（是否已保存授权码）、未读数和文件夹列表（文件夹含 `id` 和显示名）。其它工具要用的 `account_id`、`folder_id` 都从这里拿。`has_credentials` 为 false 多半是云端恢复过但本机还没填授权码，用 `mail_account_add` 补上即可。
+
+### mail_account_add
+
+添加或更新邮箱账号。授权码由 MailHub 存进 Windows 凭据管理器；返回不含授权码。
+
+| 参数 | 说明 |
+|---|---|
+| `email` | 邮箱地址（必填） |
+| `auth_code` | 邮箱授权码（必填；服务商设置里生成的客户端授权码，不是网页登录密码） |
+| `smtp_auth_code` | SMTP 授权码，仅收发授权码不同时填 |
+| `display_name` / `label` | 发件显示名 / 侧栏短名字，不填自动取邮箱前缀 |
+| `provider` | 服务商 id（163、qq、sina、139、custom 等）；不填按邮箱自动识别 |
+| `imap_host` / `imap_port` | 自定义 IMAP 服务器，端口默认 993（143 按 STARTTLS） |
+| `smtp_host` / `smtp_port` | 自定义 SMTP 服务器，端口默认 465（587 按 STARTTLS） |
+| `tls_mode` | strict（默认）/ compat（放宽主机名校验，网易节点池）/ insecure（仅自签服务器） |
+| `test` | 保存后是否测试收发连接，默认 true；测试不发送邮件 |
+| `update` | 邮箱已存在时是否更新授权码；必须先征得用户同意才能传 true |
+
+邮箱已存在时不做任何改动，返回 `status: "exists"` 和现有账号信息，助手应先问用户是否更新授权码。保存成功但连接测试没全过时，账号会保留，返回里带 `test.imap_error` / `test.smtp_error` 和 `hint`。
 
 ### mail_list
 
@@ -164,8 +184,29 @@ mail_contacts { "action": "tag",
 
 备份是零知识的：服务器只存密文，密码不出本机。恢复时本机已有的数据按邮箱对账号合并、通讯录取并集，不会覆盖丢失。
 
+## 按 Agent 接入（四家均已真机验证，2026-12-27）
+
+接入程序 `mailhub-onboard.exe`（和 mailhub-mcp.exe 同目录，随安装包发布）可以自动完成下面这些配置；这里同时给出手动做法。各家的 `command` 都要按本机实际安装位置生成，不要照抄示例路径。
+
+| Agent | 配置方式 | 生效步骤 |
+|---|---|---|
+| ZCode | 用户配置 `~/.zcode/cli/config.json` 的 `mcp.servers.mailhub`，值 `{"type": "stdio", "command": "<exe 路径>"}`；接入 Skill 装到 `~/.zcode/skills/mailhub/` | 重启或重载会话 |
+| WorkBuddy | 用户级 `~/.workbuddy/mcp.json`：`mcpServers.mailhub = {"command": "<exe 路径>"}`（默认是空数组，要换成对象）；Skill 装到 `~/.workbuddy/skills/mailhub/` | 托盘完全退出重启 → 面板里点“信任” → 新建会话；列表只在启动时读一次 |
+| DeepSeekHarness | 接入程序生成“纯配置 bundle”文件夹（cordis.patch.yml 插入官方 `@deepseek-ai/dsh-mcp-client`，stdio，`serverName: mailhub`，`toolCallTimeoutMs: 660000`、`failOnStartupError: true`） | 在 DSH 插件管理里安装该文件夹后重启；工具名前缀 `mcp__mailhub__`；DSH 不读 MCP 只读/破坏性标注，发信删除前的确认靠提示词 |
+| Codex | 官方命令 `codex mcp add mailhub -- "<exe 路径>"`（写入 `~/.codex/config.toml`）；已有条目先 `codex mcp get mailhub` 核对 | 完全退出重开 Codex 并新建会话；`codex mcp list` 查状态 |
+
+接入程序用法（先演练再写入）：
+
+```
+mailhub-onboard agents
+mailhub-onboard install-and-configure <agent> --dry-run   # 把输出给用户确认
+mailhub-onboard install-and-configure <agent> --confirm   # 确认后写入，原配置自动备份
+mailhub-onboard verify all --live                         # 只读验证（不发邮件）
+```
+
 ## 安全与隐私
 
 - MCP 与 MailHub 之间只在 `127.0.0.1` 通信，带启动时随机生成的令牌；令牌和授权码都不要写进日志或对话。
+- 邮箱授权码只通过 `mail_account_add` 交给 MailHub 存进系统凭据库；工具返回和日志不带授权码，也不要把它写进记忆、会话摘要或日志。
 - `mail_send` 会真实发出邮件，AI 助手发信前建议向用户确认收件人和内容。
 - `mail_manage` 的 `delete_forever` 不可恢复，删除类操作同样建议先确认。

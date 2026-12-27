@@ -411,7 +411,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             branch = push_release(repo)
             print(f"已推送 origin/{branch} 和标签 {tag_name}")
         else:
-            print("下一步：运行 python scripts/build.py 打包；需要推送时执行 git push --follow-tags")
+            print("下一步：运行 node scripts/publish-update.mjs 构建、签名并发布；需要推送时执行 git push --follow-tags")
     except ReleaseError as exc:
         print(f"发版失败：{exc}")
         return 1

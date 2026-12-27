@@ -775,8 +775,8 @@ function McpTab() {
       <div>
         <div className="text-[1.071rem] font-semibold">让 AI 助手帮你收发邮件</div>
         <p className="mt-1 text-[0.929rem] leading-relaxed text-fg-2">
-          MailHub 自带一个 MCP 服务（mailhub-mcp）。把它加到支持 MCP 的 AI 助手里，助手就能列邮件、搜邮件、读信、发信、看统计、同步通讯录。
-          它只连本机的 MailHub，授权码始终留在 MailHub 里，不会交给助手。
+          MailHub 自带一个 MCP 服务（mailhub-mcp）。把它加到支持 MCP 的 AI 助手里，助手就能列邮件、搜邮件、读信、发信、看统计、同步通讯录、添加邮箱账号。
+          它只连本机的 MailHub；邮箱授权码由 MailHub 存进 Windows 凭据管理器，助手的返回和日志里不带授权码。
         </p>
       </div>
 
@@ -795,7 +795,8 @@ function McpTab() {
         {/* 一行一个，工具名固定列宽对齐——两列网格挤在一起不好扫读 */}
         <div className="space-y-1 text-[0.929rem]">
           {[
-            ["mail_accounts", "列出账号、未读数、连接状态"],
+            ["mail_accounts", "列出账号、是否已存授权码、未读数、连接状态"],
+            ["mail_account_add", "添加/更新邮箱账号（授权码存进系统凭据库）"],
             ["mail_list", "按文件夹列邮件（未读 / 星标 / 附件）"],
             ["mail_search", "全文搜索，支持 from: to: after: 等写法"],
             ["mail_read", "读一封邮件的正文和附件"],

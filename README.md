@@ -7,7 +7,7 @@
 - **找得快**：全文检索（中文按字命中），`from:` `to:` `subject:` `is:unread` `has:attachment` `after:7d` 这类写法，几万封也不卡。
 - **本地通讯录**：手工添加、从邮件往来自动收集、和外部通讯录文件互相同步。
 - **统计**：收发量、每日趋势、时段分布、来往最多的人。
-- **本地 MCP**：自带的 `mailhub-mcp` 让 AI 助手收发邮件、检索、看统计、同步通讯录。
+- **本地 MCP**：自带的 `mailhub-mcp` 让 AI 助手收发邮件、检索、看统计、同步通讯录、添加邮箱账号。
 
 ## 安装和运行
 
@@ -38,7 +38,7 @@ pnpm tauri build      # 安装包：target/release/bundle/nsis/MailHub_<版本>_
 | QQ / Foxmail | 网页版 设置 → 账号与安全 → 开启 IMAP/SMTP 服务 → 生成授权码 |
 | 新浪 | 网页版 设置 → 邮件收发 → 客户端授权码 |
 
-授权码存在系统凭据库（Windows 凭据管理器），不写入任何文件。
+授权码存在系统凭据库（Windows 凭据管理器），不写入任何文件。AI 助手也可以通过 MCP 的 `mail_account_add` 直接添加账号（用户提供邮箱和授权码），详见 [docs/MCP.md](docs/MCP.md)。
 
 已针对国内服务商做过的处理：网易登录后先发 `ID` 命令（否则报 Unsafe Login）；网易节点池返回 `*.yeah.net` 证书时放宽主机名校验；每个账号只保持一条长连接，不反复登录（163 会限流）；新浪用系统 TLS（它不接受 rustls 的握手）。
 
@@ -56,11 +56,23 @@ pnpm tauri build      # 安装包：target/release/bundle/nsis/MailHub_<版本>_
 
 MailHub 没开也没关系，助手第一次调用时会把它拉起来（后台运行，不弹窗）。
 
-每个工具的完整参数说明在 [docs/MCP.md](docs/MCP.md)；在线版可以直接发给 AI 助手让它自己读：<https://mailhub-backup.meta-qa.cn/docs>
+**一键接入**：随安装包附带的接入程序（`bin\mailhub-onboard.exe`）可以自动完成配置并安装接入 Skill。把 <https://mailhub-backup.meta-qa.cn/docs> 发给 AI 助手让它自己操作，或手动运行：
+
+```
+mailhub-onboard agents                                        # ZCode / WorkBuddy / DSH / Codex 的接入状态
+mailhub-onboard install-and-configure zcode --dry-run         # 先看将改什么
+mailhub-onboard install-and-configure zcode --confirm         # 确认后写入，原配置自动备份
+mailhub-onboard verify all --live                             # 只读验证（不发邮件）
+```
+
+支持 ZCode、WorkBuddy、DeepSeekHarness、Codex（均已真机验证）；部分 Agent 写完配置要重启或在面板里点信任才生效，程序输出会写明。
+
+每个工具的完整参数说明在 [docs/MCP.md](docs/MCP.md)；在线版可以直接发给 AI 助手让它自己读：<https://mailhub-backup.meta-qa.cn/docs>（AI 直读的 Markdown 在 [/docs.md](https://mailhub-backup.meta-qa.cn/docs.md)）
 
 | 工具 | 做什么 |
 | --- | --- |
-| `mail_accounts` | 账号、连接状态、未读数、各账号的文件夹 |
+| `mail_accounts` | 账号、连接状态、是否已存授权码、未读数、各账号的文件夹 |
+| `mail_account_add` | 添加/更新邮箱账号（邮箱 + 授权码），保存后测收发连接 |
 | `mail_list` | 按文件夹翻邮件（收件箱 / 已发送 / 草稿 / 已删除 / 垃件 / 归档） |
 | `mail_search` | 搜索：关键字、发件人、日期范围、是否带附件 |
 | `mail_read` | 读一封邮件的正文和附件列表（不标已读） |
