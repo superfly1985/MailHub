@@ -2,6 +2,12 @@
 
 本文件记录用户可见更新，格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.5.0] - 2026-12-27
+
+### Added
+
+- 官方一键接入程序 mailhub-onboard + MCP 账号录入 mail_account_add
+
 ## [0.4.1] - 2026-12-27
 
 ### Fixed
