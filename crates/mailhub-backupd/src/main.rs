@@ -1558,25 +1558,12 @@ th { background: #eef0f3; }
 
 <h2>是什么与数据边界</h2>
 <p>MailHub 自带一个 MCP 服务（<code>mailhub-mcp</code>），AI 助手接入后可以：列邮件、搜邮件、读信、发信、标记/移动/删除、添加/更新邮箱账号、管理联系人和邮件组、看统计、立即同步、管理云端备份。</p>
-<p><strong>数据边界</strong>：MCP 只连本机回环地址（127.0.0.1）上的 MailHub，邮件数据不出这台电脑。邮箱授权码由 MailHub 存进 Windows 凭据管理器，工具的返回和日志都不带授权码。发送、标记、删除等操作会同步到邮箱服务器，其余操作都只动本地数据库。</p>
+<p><strong>数据边界</strong>：MCP 与 MailHub 通过本机回环地址（127.0.0.1）通信。邮件正文和附件不会上传到 MailHub 备份服务器；邮箱同步、取完整正文/附件时会连接邮箱服务器，云端备份会连接备份服务器，保存附件会写入本地文件。邮箱授权码由 MailHub 存进 Windows 凭据管理器，工具返回和日志都不带授权码。发送、标记、删除等操作会同步到邮箱服务器。</p>
 
-<h2>安装</h2>
-<p><strong>先判断客户端是否已装好：</strong>新电脑还没有 MailHub 时，不能运行 <code>mailhub-onboard.exe</code>——它只随 MailHub 安装包装到本机。先向用户说明下载与安装动作并取得明确同意，再打开 <a href="https://mailhub-backup.meta-qa.cn/downloads/latest.json">https://mailhub-backup.meta-qa.cn/downloads/latest.json</a>，取 <code>platforms["windows-x86_64"].url</code> 对应的安装包，按当前用户静默安装（<code>/S</code>，无需管理员）；等待安装结束，并确认 <code>%LOCALAPPDATA%\MailHub\MailHub.exe</code> 与 <code>%LOCALAPPDATA%\MailHub\bin\mailhub-onboard.exe</code> 都存在后，再继续接入。若没有操作权限或安装失败，就把<a href="/downloads/">官方下载页</a>交给用户手动安装。客户端已经安装时，才运行 <code>%LOCALAPPDATA%\MailHub\bin\mailhub-onboard.exe</code>：先用 <code>--dry-run</code> 展示变更，确认后用 <code>--confirm</code> 写入。手动配置方式见下方。</p>
-<ol>
-<li>安装并打开 MailHub（安装后路径一般是 <code>C:\Users\&lt;用户名&gt;\AppData\Local\MailHub\</code>）。</li>
-<li>把下面的配置加到 AI 助手的 MCP 设置里：</li>
-</ol>
-<pre><code>{
-  "mcpServers": {
-    "mailhub": { "command": "C:\\Users\\&lt;用户名&gt;\\AppData\\Local\\MailHub\\bin\\mailhub-mcp.exe" }
-  }
-}</code></pre>
-<ul>
-<li>MailHub 没开也没关系，助手第一次调用工具时会自动把它拉起来（后台运行，不弹窗），最小化到托盘即可。</li>
-<li>账号可以让助手用 <code>mail_account_add</code> 直接添加（用户提供邮箱和授权码），也可以在 MailHub 里添加（设置 → 账号）。</li>
-<li>本地只搜得到已同步下来的邮件，要最新邮件先调 <code>mail_sync</code>。</li>
-<li><code>mailhub-mcp</code> 读 MailHub 数据目录 <code>runtime.json</code> 里的端口和令牌来回环地址通信，令牌每次启动随机生成，不要外传。</li>
-</ul>
+<h2>安装与从零接入</h2>
+<p><strong>干净的新电脑请按顺序操作：</strong>先从 <a href="/downloads/latest.json">官方版本清单</a> 或 <a href="/downloads/">下载页</a>获取 MailHub 安装包，安装后才有 <code>mailhub-onboard.exe</code>。Agent 自动静默安装前必须先取得用户明确同意，并验证清单中的 minisign 签名；无法验签时交给用户从官方页面手动下载和安装，不要跳过验签。默认安装目录是 <code>%LOCALAPPDATA%\MailHub</code>；安装结束后检查 <code>MailHub.exe</code>、<code>bin\mailhub-mcp.exe</code> 和 <code>bin\mailhub-onboard.exe</code> 存在。若缺 WebView2，需先确保能从 Microsoft 下载 Runtime。</p>
+<p>目标 AI 助手也必须已安装并至少启动/登录过一次。用 <code>%LOCALAPPDATA%\MailHub\bin\mailhub-onboard.exe</code> 的完整路径运行 <code>agents</code> 和 <code>install-and-configure &lt;agent&gt; --dry-run</code>；展示变更并取得用户明确同意后，再加 <code>--confirm</code> 写配置。接着按下方 Agent 专属步骤完成重启、信任或 DSH bundle 安装，再在新会话确认工具列表并做一次只读调用。完整 PowerShell 验签和接入步骤见 <a href="/docs.md">Markdown 从零接入指南</a>。</p>
+<p>若不使用接入程序，可在 MailHub 的“设置 → MCP 接入”复制配置；各 Agent 配置格式不同，完整示例见 <a href="/docs.md">Markdown 指南</a>。首次 MCP 调用会尝试在后台拉起 MailHub，启动约需最多 30 秒，且本机端口 <code>41965</code> 必须可用。</p>
 
 <h2>工具总览（13 个）</h2>
 <table>
@@ -1701,26 +1688,16 @@ mail_send   { "bcc": ["a@x.com", "b@x.com"], "subject": "通知", "text": "..." 
 <p><code>action</code>：<code>status</code>（登录和同步状态）| <code>register</code>（注册云端账号并开始备份）| <code>login</code>（换电脑后在本机登录已有账号）| <code>logout</code> | <code>upload</code>（立即上传）| <code>restore</code>（把服务器备份恢复到本机）| <code>change_password</code> | <code>unlink</code>（删除云端账号）。</p>
 <p>备份是零知识的：服务器只存密文，密码不出本机。恢复时本机已有的数据按邮箱对账号合并、通讯录取并集，不会覆盖丢失。</p>
 
-<h2>按 Agent 接入（四家均已真机验证，2026-12-27）</h2>
-<p>接入程序 <code>mailhub-onboard.exe</code>（和 mailhub-mcp.exe 同目录，随安装包发布）可以自动完成下面这些配置；这里同时给出手动做法。各家的 <code>command</code> 都要按本机实际安装位置生成，不要照抄示例路径。</p>
-<p><strong>第 0 步（新电脑）：先确认客户端装没装。</strong>接入程序和 MCP 程序都在 MailHub 安装目录的 <code>bin\</code> 里（一般是 <code>C:\Users\&lt;用户名&gt;\AppData\Local\MailHub\bin\</code>）；找不到 <code>mailhub-onboard.exe</code> 就是这台电脑还没装 MailHub，先装客户端（装完不用手动打开，MCP 首次调用会自动拉起）：</p>
-<ul>
-<li><strong>Agent 自动装（需用户明确同意）</strong>：先说明会从 MailHub 官方 HTTPS 下载并静默安装当前用户版（无需管理员），等用户明确同意后，再读 <a href="/downloads/latest.json">/downloads/latest.json</a>，取 <code>platforms["windows-x86_64"].url</code> 下载并运行 <code>安装包 /S</code>。等待安装进程退出，并确认默认目录下 <code>MailHub.exe</code> 与 <code>bin\mailhub-onboard.exe</code> 都存在后再继续；安装失败就停下报告，不要反复启动安装器。用户未同意时不要下载或启动安装程序，让用户自己从<a href="/downloads/">下载页</a>获取安装包并点安装向导。</li>
-<li><code>bin\</code> 里有接入程序但客户端没了（部分卸载等）：照常跑 <code>install-and-configure &lt;agent&gt; --dry-run</code>；确认后加 <code>--confirm</code> 会下载已验签的官方安装包并打开交互安装向导。按向导完成后，重跑同一条命令继续配置（这条程序内路径不是静默安装）。</li>
-</ul>
-<p>静默安装需要 Windows 能联网；如果机器没有 WebView2 Runtime，安装器会从 Microsoft 下载运行环境，网络拦截时会失败，改为先安装官方 WebView2 Runtime 或使用普通安装向导。若 MailHub 安装在非默认目录，运行接入程序前将 <code>MAILHUB_HOME</code> 指向包含 <code>MailHub.exe</code> 的安装目录。</p>
+<h2>按 Agent 接入</h2>
+<p>干净电脑的逐步安装流程、PowerShell 命令、签名校验和完整配置格式以 <a href="/docs.md">docs/MCP.md（Markdown 版）</a>为准。本页 HTML 是概览，避免在这里维护第二套易过期的安装命令。</p>
 <table>
-<tr><th>Agent</th><th>配置方式</th><th>生效步骤</th></tr>
-<tr><td>ZCode</td><td>用户配置 <code>~/.zcode/cli/config.json</code> 的 <code>mcp.servers.mailhub</code>，值 <code>{"type": "stdio", "command": "&lt;exe 路径&gt;"}</code>；接入 Skill 装到 <code>~/.zcode/skills/mailhub/</code></td><td>重启或重载会话</td></tr>
-<tr><td>WorkBuddy</td><td>用户级 <code>~/.workbuddy/mcp.json</code>：<code>mcpServers.mailhub = {"command": "&lt;exe 路径&gt;"}</code>（默认是空数组，要换成对象）；Skill 装到 <code>~/.workbuddy/skills/mailhub/</code></td><td>托盘完全退出重启 → 面板里点“信任” → 新建会话；列表只在启动时读一次</td></tr>
-<tr><td>DeepSeekHarness</td><td>接入程序生成“纯配置 bundle”文件夹（cordis.patch.yml 插入官方 <code>@deepseek-ai/dsh-mcp-client</code>，stdio，<code>serverName: mailhub</code>，<code>toolCallTimeoutMs: 660000</code>、<code>failOnStartupError: true</code>）</td><td>在 DSH 插件管理里安装该文件夹后重启；工具名前缀 <code>mcp__mailhub__</code>；DSH 不读 MCP 只读/破坏性标注，发信删除前的确认靠提示词</td></tr>
-<tr><td>Codex</td><td>官方命令 <code>codex mcp add mailhub -- "&lt;exe 路径&gt;"</code>（写入 <code>~/.codex/config.toml</code>）；已有条目先 <code>codex mcp get mailhub</code> 核对</td><td>完全退出重开 Codex 并新建会话；<code>codex mcp list</code> 查状态</td></tr>
+<tr><th>Agent</th><th>接入后的激活步骤</th></tr>
+<tr><td>ZCode</td><td>重启或重载会话；工具名 <code>mail_*</code></td></tr>
+<tr><td>WorkBuddy</td><td>托盘完全退出再重启，面板里点“信任”，新建会话；工具名带 <code>mcp__mailhub__</code> 前缀</td></tr>
+<tr><td>DeepSeekHarness</td><td>在 DSH 插件管理里安装 MailHub 生成的 <code>dsh-bundle</code> 文件夹，再重启并新建会话；工具名带 <code>mcp__mailhub__</code> 前缀</td></tr>
+<tr><td>Codex</td><td>完全退出再重开并新建会话；可用 <code>codex mcp list</code> 检查注册</td></tr>
 </table>
-<p>接入程序用法（先演练再写入）：</p>
-<pre><code>mailhub-onboard agents
-mailhub-onboard install-and-configure &lt;agent&gt; --dry-run   # 把输出给用户确认
-mailhub-onboard install-and-configure &lt;agent&gt; --confirm   # 确认后写入，原配置自动备份
-mailhub-onboard verify all --live                          # 验证本机已检测到的 Agent（只读，不发邮件）</code></pre>
+<p><code>verify --live</code> 只能证明配置和 MCP 协议探测通过，不代表 Agent 当前会话已经加载工具。完成上表的激活步骤后，仍需在新会话检查工具列表并做一次只读调用。</p>
 
 <h2>安全与隐私</h2>
 <ul>
