@@ -25,32 +25,34 @@ MailHub 是 Windows 本机邮件客户端。它自带一个 MCP 服务（`mailhu
    清单缺少 SHA-256 或哈希不一致时，停止自动安装并在对话里说明。清单里的 `signature` 字段和 Release 资产里的 `.sig` 文件是客户端自动更新协议内部使用的，安装校验用不到，不要为此安装 minisign 之类的工具。
 
    ```powershell
-   $ProgressPreference = 'SilentlyContinue'   # 不关它 Invoke-WebRequest 下载进度条会拖慢几倍
+   $ProgressPreference = 'SilentlyContinue'   # otherwise Invoke-WebRequest draws a slow progress bar
    $manifest = Invoke-RestMethod -TimeoutSec 15 'https://mailhub-backup.meta-qa.cn/downloads/latest.json'
    $entry = $manifest.platforms.'windows-x86_64'
-   if (-not $entry.url.StartsWith('https://mailhub-backup.meta-qa.cn/downloads/')) { throw '拒绝非官方安装地址' }
-   if (-not $entry.sha256) { throw '清单没有 SHA-256，停止安装' }
+   if (-not $entry.url.StartsWith('https://mailhub-backup.meta-qa.cn/downloads/')) { throw 'refusing non-official download url' }
+   if (-not $entry.sha256) { throw 'manifest has no sha256 - stop' }
    $manifestHash = $entry.sha256.ToLowerInvariant()
    $installer = Join-Path $env:TEMP "MailHub_$($manifest.version)_x64-setup.exe"
    Invoke-WebRequest -TimeoutSec 300 -Uri $entry.url -OutFile $installer
    $fileHash = (Get-FileHash -Algorithm SHA256 $installer).Hash.ToLowerInvariant()
-   if ($fileHash -ne $manifestHash) { throw '安装包与主站清单 SHA-256 不一致，停止安装' }
-   # 附加核对 1：主站的独立校验文件（同一官方域名下的第二个来源）
+   if ($fileHash -ne $manifestHash) { throw 'installer sha256 does not match the manifest - stop' }
+   # cross-check 1: the standalone checksum file on the official site
    $siteChecksumUrl = "https://mailhub-backup.meta-qa.cn/downloads/MailHub_$($manifest.version)_x64-setup.exe.sha256"
    $siteChecksum = ((Invoke-RestMethod -TimeoutSec 15 $siteChecksumUrl) -split '\s+')[0].ToLowerInvariant()
-   # 附加核对 2：GitHub 兜底源；连不上就跳过，不算失败
+   # cross-check 2: GitHub fallback checksum; unreachable -> skip (not a failure)
    $ghChecksum = $manifestHash
    try {
      $ghUrl = "https://github.com/superfly1985/MailHub/releases/download/v$($manifest.version)/MailHub_$($manifest.version)_x64-setup.exe.sha256"
      $ghChecksum = ((Invoke-RestMethod -TimeoutSec 10 $ghUrl) -split '\s+')[0].ToLowerInvariant()
-   } catch { Write-Warning 'GitHub 兜底源不可达，跳过该项核对（主站核对已足够）' }
-   if ($siteChecksum -ne $manifestHash -or $ghChecksum -ne $manifestHash) { throw '交叉核对不一致，停止安装' }
+   } catch { Write-Warning 'github fallback unreachable - skipped (official-site checks are sufficient)' }
+   if ($siteChecksum -ne $manifestHash -or $ghChecksum -ne $manifestHash) { throw 'cross-check mismatch - stop' }
    $proc = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
-   if ($proc.ExitCode -ne 0) { throw "安装器退出码：$($proc.ExitCode)" }
+   if ($proc.ExitCode -ne 0) { throw "installer exit code: $($proc.ExitCode)" }
    foreach ($f in @("$env:LOCALAPPDATA\MailHub\MailHub.exe", "$env:LOCALAPPDATA\MailHub\bin\mailhub-mcp.exe", "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe")) {
-     if (-not (Test-Path $f)) { throw "安装文件缺失：$f" }
+     if (-not (Test-Path $f)) { throw "missing file: $f" }
    }
    ```
+
+   上面的脚本刻意只用 ASCII：Windows PowerShell 5.1 会把**无 BOM 的 UTF-8** .ps1 按 ANSI/GBK 解码，脚本里的中文会把引号「吃掉」直接语法错误（记事本、VS Code 默认都是无 BOM）。你自己写 .ps1 时同样要么只用 ASCII，要么保存成带 BOM 的 UTF-8。报错文案是英文不影响排障，语义与正文说明一一对应。
 
 3. **等待安装结束并检查文件。** 默认安装目录是 `%LOCALAPPDATA%\MailHub`；检查 `MailHub.exe`、`bin\mailhub-mcp.exe` 和 `bin\mailhub-onboard.exe` 都存在。若安装到自定义目录，把 `MAILHUB_HOME` 设为包含 `MailHub.exe` 的目录；后续 MCP command 也要用该目录里的 `bin\mailhub-mcp.exe`。
 4. **先准备目标 AI 助手。** 目标 Agent 必须已安装，并至少启动/登录过一次，使它的用户配置或 DSH profile 已创建。否则接入程序会提示找不到配置；先完成 Agent 的首次启动，再继续。接入程序支持 `zcode`、`workbuddy`、`dsh`、`codex`。
@@ -65,7 +67,7 @@ $onboard = "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe"
 & $onboard check
 & $onboard agents
 & $onboard install-and-configure zcode --dry-run
-# 展示 dry-run 结果并获得用户明确同意后：
+# show the dry-run output, get explicit user consent, then run:
 & $onboard install-and-configure zcode --confirm
 & $onboard verify zcode --live
 ```
@@ -271,12 +273,12 @@ $onboard = "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe"
 & $onboard check
 & $onboard agents
 & $onboard install-and-configure zcode --dry-run
-# 展示 dry-run 结果并获得用户明确同意后：
+# show the dry-run output, get explicit user consent, then run:
 & $onboard install-and-configure zcode --confirm
 & $onboard verify zcode --live
 & $onboard diagnose
 & $onboard remove zcode --dry-run
-# 确认 dry-run 显示内容后再执行移除：
+# after confirming the dry-run output:
 & $onboard remove zcode --confirm
 ```
 
@@ -295,9 +297,9 @@ $onboard = "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe"
 0.5.4 及更早版本卸载时不做上述清理、也没有任何提示：安装目录里的数据目录看起来像“残留”，不要当垃圾删——先跑一次收尾确认。旧卸载器只删主程序，`bin\mailhub-onboard.exe` 通常还在，可以直接：
 
 ```powershell
-& "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe" uninstall-cleanup                            # 演练：只列清单不改动
-& "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe" uninstall-cleanup --yes                      # 清凭据+注册表，数据保留并告知位置
-& "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe" uninstall-cleanup --yes --purge-data         # 连用户数据一起删
+& "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe" uninstall-cleanup                            # dry run: list only, change nothing
+& "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe" uninstall-cleanup --yes                      # clear credentials + registry, keep data and tell where
+& "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe" uninstall-cleanup --yes --purge-data         # also delete user data
 ```
 
 `bin\mailhub-onboard.exe` 也被删掉的情况下手动收尾：凭据管理器里删掉以 `.MailHub` 结尾的条目；删除注册表键 `HKCU\Software\mailhub`；数据目录看安装目录里 `data-location.json` 指向的位置，没有指针文件就在 `%LOCALAPPDATA%\MailHub`。
