@@ -2,6 +2,13 @@
 
 本文件记录用户可见更新，格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.5.6] - 2026-12-27
+
+### Fixed
+
+- PowerShell 示例改纯 ASCII，避免 PS 5.1 无 BOM 解析失败
+- 0.5.5 测试反馈 9 项与两项需求
+
 ## [0.5.5] - 2026-12-27
 
 ### Fixed
