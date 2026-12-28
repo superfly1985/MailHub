@@ -25,6 +25,12 @@ export const usePresets = () => useQuery({ queryKey: ["presets"], queryFn: api.p
 export const useFolders = (accountId?: string | null) =>
   useQuery({ queryKey: ["folders", accountId], queryFn: () => api.folders(accountId!), enabled: !!accountId });
 
+export const useLocalFolders = () =>
+  useQuery({ queryKey: ["local-folders"], queryFn: api.localFolders, staleTime: 5_000 });
+
+export const useRules = () =>
+  useQuery({ queryKey: ["rules"], queryFn: api.rules, staleTime: 5_000 });
+
 /** 每个启用的账号一份文件夹列表，顺序和账号列表一致 */
 export function useAllFolders() {
   const accounts = useAccounts();
@@ -53,6 +59,7 @@ const refreshLists = (qc: QueryClient) =>
     qc.invalidateQueries({ queryKey: ["accounts"] }),
     qc.invalidateQueries({ queryKey: ["drafts"] }),
     qc.invalidateQueries({ queryKey: ["message"] }),
+    qc.invalidateQueries({ queryKey: ["local-folders"] }),
   ]);
 
 const refreshStats = (qc: QueryClient) => qc.invalidateQueries({ queryKey: ["stats"] });
@@ -77,11 +84,13 @@ export function useMessages() {
         offset: 0,
         ...(selection.starred
           ? { starred_only: true }
-          : {
-              account_id: selection.scope === "all" ? null : selection.scope,
-              folder_id: selection.folderId ?? null,
-              role: selection.folderId ? null : (selection.role ?? null),
-            }),
+          : selection.localFolderId
+            ? { local_folder_id: selection.localFolderId }
+            : {
+                account_id: selection.scope === "all" ? null : selection.scope,
+                folder_id: selection.folderId ?? null,
+                role: selection.folderId ? null : (selection.role ?? null),
+              }),
       };
 
   return useQuery({
@@ -108,21 +117,42 @@ export function useMailActions() {
   const qc = useQueryClient();
   const pushToast = useUi((s) => s.pushToast);
 
-  const finish = async (r: { warning: string | null }) => {
+  const finish = async (r: { warning: string | null; warnings?: string[] }) => {
     await refreshLists(qc);
     // 在独立窗口里操作的，主窗口的列表也要跟上
     void notifyIfPopout();
-    if (r.warning) pushToast({ kind: "warning", text: r.warning });
+    const warning = r.warning ?? r.warnings?.filter(Boolean).join("；");
+    if (warning) pushToast({ kind: "warning", text: warning });
+  };
+
+  const run = async (action: () => Promise<void>) => {
+    try {
+      await action();
+    } catch (e) {
+      toastError(e);
+      // 乐观更新在服务器失败时从本地重新拉一遍，避免界面和数据库各说各话
+      await refreshLists(qc);
+    }
+  };
+
+  const clearSelectionFor = (ids: number[]) => {
+    const ui = useUi.getState();
+    if (ui.selectedId !== null && ids.includes(ui.selectedId)) {
+      ui.select(null);
+    } else if ([...ui.selectedIds].some((id) => ids.includes(id))) {
+      ui.clearSelected();
+    }
   };
 
   const setFlags = async (ids: number[], flags: { unread?: boolean; starred?: boolean }) => {
     if (ids.length === 0) return;
-    const patch = (m: FlagFields) => (ids.includes(m.id) ? { ...m, ...flags } : m);
+    const unique = [...new Set(ids)];
+    const patch = (m: FlagFields) => (unique.includes(m.id) ? { ...m, ...flags } : m);
     qc.setQueriesData<{ messages: FlagFields[]; total: number }>({ queryKey: ["messages"] }, (old) =>
       old ? { ...old, messages: old.messages.map(patch) } : old,
     );
     qc.setQueriesData<FlagFields>({ queryKey: ["message"] }, (old) => (old ? patch(old) : old));
-    await finish(await api.setFlags(ids, flags));
+    await run(async () => finish(await api.setFlags(unique, flags)));
   };
 
   const remove = async (ids: number[], permanent = false) => {
@@ -136,21 +166,29 @@ export function useMailActions() {
       });
       if (!yes) return;
     }
-    if (useUi.getState().selectedId !== null && ids.includes(useUi.getState().selectedId!)) {
-      useUi.getState().select(null);
-    }
-    await finish(await api.deleteMessages(ids, permanent));
+    clearSelectionFor(ids);
+    await run(async () => finish(await api.deleteMessages([...new Set(ids)], permanent)));
   };
 
   const move = async (ids: number[], toFolderId: number) => {
     if (ids.length === 0) return;
-    if (useUi.getState().selectedId !== null && ids.includes(useUi.getState().selectedId!)) {
-      useUi.getState().select(null);
-    }
-    await finish(await api.moveMessages(ids, toFolderId));
+    clearSelectionFor(ids);
+    await run(async () => finish(await api.moveMessages([...new Set(ids)], toFolderId)));
   };
 
-  return { setFlags, remove, move };
+  const setLocalFolders = async (ids: number[], folderId: number, add: boolean) => {
+    if (ids.length === 0) return;
+    await run(async () => {
+      const r = await api.setLocalFolders([...new Set(ids)], folderId, add);
+      await refreshLists(qc);
+      pushToast({ kind: "success", text: add ? `已加入本地文件夹（${r.affected} 封）` : `已移出本地文件夹（${r.affected} 封）` });
+      if (!add && useUi.getState().selection.localFolderId === folderId) {
+        useUi.getState().clearSelected();
+      }
+    });
+  };
+
+  return { setFlags, remove, move, setLocalFolders };
 }
 
 export const useSendMail = () => {

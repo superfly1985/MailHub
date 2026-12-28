@@ -6,10 +6,11 @@
 mod backup;
 mod contacts;
 mod groups;
+mod local;
 mod mail;
 mod online;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -31,6 +32,38 @@ pub use backup::{BackupContents, RestoreReport};
 pub use contacts::ContactSyncReport;
 pub use online::{OnlineState, OnlineWorker};
 pub use mail::MessagePage;
+
+/// 批量操作结果：实际处理的邮件数，以及按分组收集到的提示。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BatchResult {
+    pub affected: usize,
+    pub warnings: Vec<String>,
+}
+
+impl BatchResult {
+    /// 给旧调用方/界面用的单条提示：多条用全角分号连起来，没有提示时是 None
+    pub fn warning(&self) -> Option<String> {
+        if self.warnings.is_empty() {
+            None
+        } else {
+            Some(self.warnings.join("；"))
+        }
+    }
+}
+
+/// 一个 (账号, 文件夹) 分组里要批量操作的邮件
+struct BatchGroup {
+    account: Account,
+    folder: Folder,
+    items: Vec<(i64, Option<u32>)>,
+}
+
+/// 批量操作先去重，保持首次出现的顺序
+fn dedup_ids(ids: &[i64]) -> Vec<i64> {
+    let mut seen = HashSet::with_capacity(ids.len());
+    ids.iter().copied().filter(|id| seen.insert(*id)).collect()
+}
 
 /// 等 IMAP 操作返回的最长时间
 const OP_TIMEOUT: Duration = Duration::from_secs(60);
@@ -568,11 +601,16 @@ impl Service {
         ids: &[i64],
         unread: Option<bool>,
         starred: Option<bool>,
-    ) -> Result<Option<String>> {
+    ) -> Result<BatchResult> {
+        let ids = dedup_ids(ids);
         if ids.is_empty() || (unread.is_none() && starred.is_none()) {
-            return Ok(None);
+            return Ok(BatchResult::default());
         }
-        self.ctx.store.set_flags(ids, unread, starred)?;
+        let summaries = self.load_summaries(&ids)?;
+        let mut groups = self.group_messages(&summaries)?;
+        self.resolve_group_uids(&mut groups).await?;
+
+        self.ctx.store.set_flags(&ids, unread, starred)?;
         let mut queries: Vec<String> = Vec::new();
         match unread {
             Some(false) => queries.push("+FLAGS (\\Seen)".into()),
@@ -584,8 +622,12 @@ impl Service {
             Some(true) => queries.push("+FLAGS (\\Flagged)".into()),
             None => {}
         }
-        let mut warning = None;
-        for (account, folder, items) in self.group_by_folder(ids).await? {
+        let mut result = BatchResult {
+            affected: ids.len(),
+            warnings: Vec::new(),
+        };
+        for group in groups {
+            let BatchGroup { account, folder, items } = group;
             for q in &queries {
                 let op = json!({"type": "flags", "query": q});
                 let (pending, uids) = self.enqueue(&account.id, folder.id, &items, op)?;
@@ -602,18 +644,38 @@ impl Service {
                     })
                     .await?
                 {
-                    warning = Some(w);
+                    result.warnings.push(w);
                 }
             }
         }
-        Ok(warning)
+        Ok(result)
     }
 
     /// 删除：非彻底删除 = 移到"已删除"；已经在已删除里、或服务器没有已删除文件夹，就彻底删
-    pub async fn delete_messages(&self, ids: &[i64], permanent: bool) -> Result<Option<String>> {
-        let mut warning = None;
-        for (account, folder, items) in self.group_by_folder(ids).await? {
-            let trash = self.ctx.store.folder_by_role(&account.id, FolderRole::Trash)?;
+    pub async fn delete_messages(&self, ids: &[i64], permanent: bool) -> Result<BatchResult> {
+        let ids = dedup_ids(ids);
+        if ids.is_empty() {
+            return Ok(BatchResult::default());
+        }
+        let summaries = self.load_summaries(&ids)?;
+        let mut groups = self.group_messages(&summaries)?;
+        // 先把各账号的已删除文件夹找好，失败时还没动任何邮件
+        let mut trashes: HashMap<String, Option<Folder>> = HashMap::new();
+        for group in &groups {
+            if !trashes.contains_key(&group.account.id) {
+                let trash = self
+                    .ctx
+                    .store
+                    .folder_by_role(&group.account.id, FolderRole::Trash)?;
+                trashes.insert(group.account.id.clone(), trash);
+            }
+        }
+        self.resolve_group_uids(&mut groups).await?;
+
+        let mut result = BatchResult::default();
+        for group in groups {
+            let BatchGroup { account, folder, items } = group;
+            let trash = trashes.get(&account.id).cloned().flatten();
             let hard = permanent || folder.role == FolderRole::Trash || trash.is_none();
             if hard {
                 let op = json!({"type": "delete"});
@@ -621,6 +683,7 @@ impl Service {
                 for (id, _) in &items {
                     self.remove_local(*id)?;
                 }
+                result.affected += items.len();
                 if let Some(w) = self
                     .server_op(&account.id, &folder.name, &uids, &pending, |pending_ids, folder, uids, reply| {
                         Cmd::Delete {
@@ -632,7 +695,7 @@ impl Service {
                     })
                     .await?
                 {
-                    warning = Some(w);
+                    result.warnings.push(w);
                 }
             } else {
                 let trash = trash.unwrap();
@@ -642,6 +705,7 @@ impl Service {
                     self.ctx.store.detach_uid(*id)?;
                     self.ctx.store.move_local(*id, trash.id)?;
                 }
+                result.affected += items.len();
                 let to = trash.name.clone();
                 if let Some(w) = self
                     .server_op(&account.id, &folder.name, &uids, &pending, |pending_ids, folder, uids, reply| {
@@ -655,22 +719,32 @@ impl Service {
                     })
                     .await?
                 {
-                    warning = Some(w);
+                    result.warnings.push(w);
                 }
             }
         }
-        Ok(warning)
+        Ok(result)
     }
 
-    pub async fn move_messages(&self, ids: &[i64], to_folder_id: i64) -> Result<Option<String>> {
+    pub async fn move_messages(&self, ids: &[i64], to_folder_id: i64) -> Result<BatchResult> {
         let target = self.ctx.store.get_folder(to_folder_id)?;
-        let mut warning = None;
-        for (account, folder, items) in self.group_by_folder(ids).await? {
-            if folder.id == to_folder_id {
+        let ids = dedup_ids(ids);
+        if ids.is_empty() {
+            return Ok(BatchResult::default());
+        }
+        let summaries = self.load_summaries(&ids)?;
+        // 跨账号整体校验必须在任何移动/同步之前做完，不能挪了一部分才报错
+        if summaries.iter().any(|s| s.account_id != target.account_id) {
+            return Err(Error::config("不能把邮件移到别的账号下"));
+        }
+        let mut groups = self.group_messages(&summaries)?;
+        self.resolve_group_uids(&mut groups).await?;
+
+        let mut result = BatchResult::default();
+        for group in groups {
+            let BatchGroup { account, folder, items } = group;
+            if folder.id == target.id {
                 continue;
-            }
-            if target.account_id != account.id {
-                return Err(Error::config("不能把邮件移到别的账号下"));
             }
             let op = json!({"type": "move", "to": target.name});
             let (pending, uids) = self.enqueue(&account.id, folder.id, &items, op)?;
@@ -678,6 +752,7 @@ impl Service {
                 self.ctx.store.detach_uid(*id)?;
                 self.ctx.store.move_local(*id, target.id)?;
             }
+            result.affected += items.len();
             let to = target.name.clone();
             if let Some(w) = self
                 .server_op(&account.id, &folder.name, &uids, &pending, |pending_ids, folder, uids, reply| {
@@ -691,40 +766,68 @@ impl Service {
                 })
                 .await?
             {
-                warning = Some(w);
+                result.warnings.push(w);
             }
         }
-        Ok(warning)
+        Ok(result)
     }
 
-    /// 按 (账号, 文件夹) 归并出要操作的邮件。
-    /// 本地还没有服务器 uid 的（刚挪过文件夹、刚发完还没补传）先让同步线程把 uid 认回来，
-    /// 不然操作只改了本地，服务器上那份下次同步又会出现
-    async fn group_by_folder(&self, ids: &[i64]) -> Result<Vec<(Account, Folder, Vec<(i64, Option<u32>)>)>> {
-        let mut map: HashMap<(String, i64), Vec<(i64, Option<u32>)>> = HashMap::new();
+    /// 按去重后的 ID 顺序把每封邮件都取出来；有一封不存在就整体失败，不改任何状态
+    fn load_summaries(&self, ids: &[i64]) -> Result<Vec<MessageSummary>> {
+        let mut out = Vec::with_capacity(ids.len());
         for id in ids {
-            let s = self.ctx.store.get_summary(*id)?;
-            map.entry((s.account_id.clone(), s.folder_id))
-                .or_default()
-                .push((*id, s.uid));
+            out.push(self.ctx.store.get_summary(*id)?);
         }
-        for ((account_id, folder_id), items) in &mut map {
-            if items.iter().any(|(_, uid)| uid.is_none()) {
-                self.resync_folder(account_id, *folder_id).await;
-                for (id, uid) in items.iter_mut() {
+        Ok(out)
+    }
+
+    /// 按 (账号, 文件夹) 归并，保持首次出现的顺序，提示和入队顺序才稳定
+    fn group_messages(&self, summaries: &[MessageSummary]) -> Result<Vec<BatchGroup>> {
+        let mut index: HashMap<(String, i64), usize> = HashMap::new();
+        let mut grouped: Vec<(String, i64, Vec<(i64, Option<u32>)>)> = Vec::new();
+        for s in summaries {
+            let key = (s.account_id.clone(), s.folder_id);
+            let idx = match index.get(&key) {
+                Some(&idx) => idx,
+                None => {
+                    let idx = grouped.len();
+                    index.insert(key.clone(), idx);
+                    grouped.push((key.0, key.1, Vec::new()));
+                    idx
+                }
+            };
+            grouped[idx].2.push((s.id, s.uid));
+        }
+        let mut out = Vec::with_capacity(grouped.len());
+        for (account_id, folder_id, items) in grouped {
+            let account = self.ctx.store.get_account(&account_id)?;
+            let folder = self.ctx.store.get_folder(folder_id)?;
+            out.push(BatchGroup {
+                account,
+                folder,
+                items,
+            });
+        }
+        Ok(out)
+    }
+
+    /// 本地还没有服务器 uid 的（刚挪过文件夹、刚发完还没补传）先让同步线程把 uid 认回来，
+    /// 不然操作只改了本地，服务器上那份下次同步又会出现。
+    /// 必须在所有校验通过之后、真正改本地状态之前调用。
+    async fn resolve_group_uids(&self, groups: &mut [BatchGroup]) -> Result<()> {
+        for group in groups.iter_mut() {
+            if group.items.iter().any(|(_, uid)| uid.is_none()) {
+                let account_id = group.account.id.clone();
+                let folder_id = group.folder.id;
+                self.resync_folder(&account_id, folder_id).await;
+                for (id, uid) in group.items.iter_mut() {
                     if uid.is_none() {
                         *uid = self.ctx.store.get_summary(*id)?.uid;
                     }
                 }
             }
         }
-        let mut out = Vec::new();
-        for ((account_id, folder_id), items) in map {
-            let account = self.ctx.store.get_account(&account_id)?;
-            let folder = self.ctx.store.get_folder(folder_id)?;
-            out.push((account, folder, items));
-        }
-        Ok(out)
+        Ok(())
     }
 
     /// 让同步线程看一下这个文件夹有没有新进来的邮件（结果不抛错，拿不到就按没有处理）

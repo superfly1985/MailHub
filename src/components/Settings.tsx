@@ -1,15 +1,16 @@
-// 设置窗口：通用、邮箱账号、MCP 接入。
+// 设置窗口：通用、邮箱账号、收信规则、MCP 接入。
 
 import { useQueryClient } from "@tanstack/react-query";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { type Update } from "@tauri-apps/plugin-updater";
-import { Archive, ArchiveRestore, CloudDownload, CloudOff, FolderInput, FolderPlus, KeyRound, LogIn, MoreHorizontal, Pencil, Plus, RefreshCw, Settings, ShieldCheck, Trash, TriangleAlert, UserPlus, Users } from "lucide-react";
+import { Archive, ArchiveRestore, CloudDownload, CloudOff, Filter, FolderInput, FolderPlus, KeyRound, LogIn, MoreHorizontal, Pencil, Plus, RefreshCw, Settings, ShieldCheck, Trash, TriangleAlert, UserPlus, Users } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { CloudLoginModal, CloudRegisterModal } from "./CloudAuth";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { AccountForm } from "./AccountForm";
 import { Avatar } from "./Avatar";
+import { RulesTab } from "./RulesTab";
 import { Button, CopyBox, Field, Input, Modal, Select, Toggle } from "./ui";
 import { api, system } from "../lib/api";
 import { cn } from "../lib/cn";
@@ -22,6 +23,7 @@ import type { Account, AppInfo, AppSettings, McpConfig, OnlineStatus, StorageInf
 const TABS: { key: SettingsTab; label: string; icon: ReactNode }[] = [
   { key: "general", label: "通用", icon: <Settings className="h-4 w-4" /> },
   { key: "accounts", label: "邮箱账号", icon: <Users className="h-4 w-4" /> },
+  { key: "rules", label: "收信规则", icon: <Filter className="h-4 w-4" /> },
   { key: "mcp", label: "MCP 接入", icon: <KeyRound className="h-4 w-4" /> },
 ];
 
@@ -54,6 +56,7 @@ export function SettingsModal() {
         ) : (
           <div className="min-w-0 flex-1 overflow-y-auto p-6">
             {tab === "accounts" && <AccountsTab />}
+            {tab === "rules" && <RulesTab />}
             {tab === "mcp" && <McpTab />}
           </div>
         )}

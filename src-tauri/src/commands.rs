@@ -80,6 +80,144 @@ pub async fn open_attachment(state: State<'_, AppState>, id: i64) -> Result<Stri
     Ok(saved)
 }
 
+/// 界面内预览附件时回给前端的内容
+#[derive(Debug, Clone, Serialize)]
+pub struct AttachmentPreview {
+    /// "image" | "text"
+    pub kind: String,
+    pub filename: String,
+    pub mime: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bytes_base64: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+const IMAGE_MAX_BYTES: usize = 10 * 1024 * 1024;
+const TEXT_MAX_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PreviewKind {
+    Image,
+    Text,
+}
+
+fn normalize_mime(content_type: &str) -> String {
+    content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase()
+}
+
+fn file_extension(filename: &str) -> String {
+    let name = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
+    name.rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
+fn image_mime_for_extension(ext: &str) -> Option<&'static str> {
+    match ext {
+        "png" => Some("image/png"),
+        "jpeg" | "jpg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "bmp" => Some("image/bmp"),
+        _ => None,
+    }
+}
+
+fn text_mime_for_extension(ext: &str) -> Option<&'static str> {
+    match ext {
+        "txt" | "md" | "csv" | "log" | "ini" | "conf" | "toml" | "yaml" | "yml" => Some("text/plain"),
+        "json" => Some("application/json"),
+        "xml" => Some("application/xml"),
+        _ => None,
+    }
+}
+
+/// 返回可预览的种类和规范化 MIME；不支持的返回 None
+fn classify_preview(filename: &str, content_type: &str) -> Option<(PreviewKind, String)> {
+    let mime = normalize_mime(content_type);
+    let ext = file_extension(filename);
+
+    // SVG/HTML 可以带脚本，明确排除，哪怕声明的类型看起来像图片或纯文本
+    if matches!(mime.as_str(), "image/svg+xml" | "text/html" | "application/xhtml+xml")
+        || matches!(ext.as_str(), "svg" | "html" | "htm" | "xhtml")
+    {
+        return None;
+    }
+
+    let image_mime = match mime.as_str() {
+        "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp" => Some(mime.as_str()),
+        _ => None,
+    };
+    if let Some(m) = image_mime {
+        return Some((PreviewKind::Image, m.to_string()));
+    }
+
+    let mime_missing = mime.is_empty() || mime == "application/octet-stream";
+    if mime_missing {
+        if let Some(m) = image_mime_for_extension(&ext) {
+            return Some((PreviewKind::Image, m.to_string()));
+        }
+    }
+
+    if mime == "text/plain" {
+        return Some((PreviewKind::Text, "text/plain".to_string()));
+    }
+    if let Some(m) = text_mime_for_extension(&ext) {
+        return Some((PreviewKind::Text, m.to_string()));
+    }
+    None
+}
+
+fn build_preview(filename: String, content_type: String, data: Vec<u8>) -> Result<AttachmentPreview, ApiFailure> {
+    use base64::Engine;
+
+    let unsupported = || ApiFailure::new("config", "该附件类型不支持预览，请用系统默认程序打开");
+    let (kind, mime) = classify_preview(&filename, &content_type).ok_or_else(unsupported)?;
+    match kind {
+        PreviewKind::Image => {
+            if data.len() > IMAGE_MAX_BYTES {
+                return Err(ApiFailure::new("general", "图片超过 10 MB，无法预览，请用系统默认程序打开"));
+            }
+            Ok(AttachmentPreview {
+                kind: "image".to_string(),
+                filename,
+                mime,
+                bytes_base64: Some(base64::engine::general_purpose::STANDARD.encode(&data)),
+                text: None,
+            })
+        }
+        PreviewKind::Text => {
+            if data.len() > TEXT_MAX_BYTES {
+                return Err(ApiFailure::new("general", "文本超过 2 MB，无法预览，请用系统默认程序打开"));
+            }
+            Ok(AttachmentPreview {
+                kind: "text".to_string(),
+                filename,
+                mime,
+                bytes_base64: None,
+                text: Some(String::from_utf8_lossy(&data).into_owned()),
+            })
+        }
+    }
+}
+
+/// 界面内预览附件：只支持常见位图图片和纯文本，其余交回系统默认程序
+#[tauri::command]
+pub async fn preview_attachment(state: State<'_, AppState>, id: i64) -> Result<AttachmentPreview, ApiFailure> {
+    let service = state.service.clone();
+    let (data, filename, content_type) = tauri::async_runtime::spawn_blocking(move || service.attachment_data(id))
+        .await
+        .map_err(|e| ApiFailure::new("general", e.to_string()))?
+        .map_err(ApiFailure::from_error)?;
+    build_preview(filename, content_type, data)
+}
+
 /// 在资源管理器里定位这个文件
 #[tauri::command]
 pub fn show_in_folder(path: String) -> Result<(), ApiFailure> {
@@ -254,5 +392,115 @@ pub fn show_window<R: Runtime>(app: &AppHandle<R>) {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_raster_images_by_mime_and_extension() {
+        assert_eq!(
+            classify_preview("a.PNG", "IMAGE/PNG; name=x.png"),
+            Some((PreviewKind::Image, "image/png".to_string()))
+        );
+        assert_eq!(
+            classify_preview("photo.JPG", "application/octet-stream"),
+            Some((PreviewKind::Image, "image/jpeg".to_string()))
+        );
+        assert_eq!(
+            classify_preview("pic.webp", ""),
+            Some((PreviewKind::Image, "image/webp".to_string()))
+        );
+        assert_eq!(
+            classify_preview("pic.bmp", "application/octet-stream"),
+            Some((PreviewKind::Image, "image/bmp".to_string()))
+        );
+        // 有明确的其它 MIME 时不按扩展名当图片
+        assert_eq!(classify_preview("fake.png", "application/pdf"), None);
+    }
+
+    #[test]
+    fn excludes_svg_and_html() {
+        assert_eq!(classify_preview("x.svg", "image/svg+xml"), None);
+        assert_eq!(classify_preview("x.svg", "application/octet-stream"), None);
+        assert_eq!(classify_preview("x.html", "text/html"), None);
+        assert_eq!(classify_preview("x.htm", "text/plain"), None);
+        assert_eq!(classify_preview("x.xhtml", ""), None);
+    }
+
+    #[test]
+    fn classifies_text_by_mime_and_extension() {
+        assert_eq!(
+            classify_preview("notes.dat", "Text/Plain; charset=UTF-8"),
+            Some((PreviewKind::Text, "text/plain".to_string()))
+        );
+        assert_eq!(
+            classify_preview("data.JSON", "application/octet-stream"),
+            Some((PreviewKind::Text, "application/json".to_string()))
+        );
+        for ext in ["txt", "md", "csv", "log", "xml", "yaml", "yml", "ini", "conf", "toml"] {
+            assert_eq!(
+                classify_preview(&format!("file.{ext}"), "").map(|(k, _)| k),
+                Some(PreviewKind::Text),
+                "extension {ext} should preview as text"
+            );
+        }
+        assert_eq!(classify_preview("doc.pdf", "application/pdf"), None);
+        assert_eq!(classify_preview("bin.exe", "application/octet-stream"), None);
+    }
+
+    #[test]
+    fn builds_image_preview_as_base64() {
+        use base64::Engine;
+        let preview = build_preview("a.png".into(), "image/png".into(), vec![1, 2, 3]).unwrap();
+        assert_eq!(preview.kind, "image");
+        assert_eq!(preview.mime, "image/png");
+        assert_eq!(preview.filename, "a.png");
+        assert_eq!(
+            preview.bytes_base64.as_deref(),
+            Some(base64::engine::general_purpose::STANDARD.encode([1, 2, 3]).as_str())
+        );
+        assert!(preview.text.is_none());
+
+        let v = serde_json::to_value(&preview).unwrap();
+        assert!(v.get("bytes_base64").is_some());
+        assert!(v.get("text").is_none());
+    }
+
+    #[test]
+    fn builds_text_preview_lossy_and_omits_bytes() {
+        let raw = vec![b'o', b'k', 0xff, b'\n'];
+        let preview = build_preview("a.txt".into(), "text/plain; charset=utf-8".into(), raw).unwrap();
+        assert_eq!(preview.kind, "text");
+        assert_eq!(preview.mime, "text/plain");
+        assert_eq!(preview.text.as_deref(), Some("ok\u{fffd}\n"));
+        assert!(preview.bytes_base64.is_none());
+
+        let v = serde_json::to_value(&preview).unwrap();
+        assert!(v.get("text").is_some());
+        assert!(v.get("bytes_base64").is_none());
+    }
+
+    #[test]
+    fn rejects_unsupported_types_with_default_program_hint() {
+        let err = build_preview("doc.pdf".into(), "application/pdf".into(), vec![0]).unwrap_err();
+        assert_eq!(err.kind, "config");
+        assert!(err.message.contains("默认程序"));
+    }
+
+    #[test]
+    fn enforces_size_caps() {
+        let img = build_preview("a.png".into(), "image/png".into(), vec![0; IMAGE_MAX_BYTES + 1]).unwrap_err();
+        assert_eq!(img.kind, "general");
+        assert!(img.message.contains("默认程序"));
+
+        let txt = build_preview("a.txt".into(), "text/plain".into(), vec![b'a'; TEXT_MAX_BYTES + 1]).unwrap_err();
+        assert_eq!(txt.kind, "general");
+        assert!(txt.message.contains("默认程序"));
+
+        // 恰好卡在上限允许预览
+        assert!(build_preview("a.txt".into(), "text/plain".into(), vec![b'a'; TEXT_MAX_BYTES]).is_ok());
     }
 }

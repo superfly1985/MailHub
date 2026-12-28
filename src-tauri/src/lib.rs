@@ -51,6 +51,7 @@ pub fn run() {
             commands::open_window,
             commands::take_compose_prefill,
             commands::open_attachment,
+            commands::preview_attachment,
             commands::show_in_folder,
             commands::pick_attachments,
             commands::describe_files,

@@ -132,6 +132,14 @@ fn build_where(f: &MsgFilter, p: &ParsedQuery) -> (String, Vec<Box<dyn ToSql>>) 
     } else if let Some(role) = f.role {
         wh.push(format!("f.role = '{}'", role.as_str()));
     }
+    if let Some(lfid) = f.local_folder_id {
+        wh.push(
+            "EXISTS (SELECT 1 FROM message_local_folders mlf \
+             WHERE mlf.message_id = m.id AND mlf.folder_id = ?)"
+                .into(),
+        );
+        params.push(Box::new(lfid));
+    }
     if let Some(acc) = f
         .account_id
         .as_deref()

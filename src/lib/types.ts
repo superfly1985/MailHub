@@ -165,6 +165,7 @@ export interface MsgFilter {
   unread_only?: boolean;
   starred_only?: boolean;
   attachments_only?: boolean;
+  local_folder_id?: number | null;
   limit?: number | null;
   offset?: number | null;
 }
@@ -172,6 +173,82 @@ export interface MsgFilter {
 export interface MessagePage {
   messages: MessageSummary[];
   total: number;
+}
+
+export interface BatchFailure {
+  ids: number[];
+  error: string;
+}
+
+export interface BatchResponse {
+  ok: true;
+  warning: string | null;
+  warnings: string[];
+  affected: number;
+  failures?: BatchFailure[];
+}
+
+export interface LocalFolder {
+  id: number;
+  name: string;
+  parent_id: number | null;
+  created_at: number;
+  message_count: number;
+}
+
+export interface LocalFolderInput {
+  id?: number | null;
+  name: string;
+  parent_id: number | null;
+}
+
+export interface RuleConditions {
+  from: string;
+  to: string;
+  subject: string;
+  keywords: string;
+  has_attachments: boolean | null;
+}
+
+export interface LocalRule {
+  id: number;
+  name: string;
+  enabled: boolean;
+  sort: number;
+  conditions: RuleConditions;
+  folder_ids: number[];
+  active_since: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface LocalRuleInput {
+  id?: number | null;
+  name: string;
+  enabled: boolean;
+  conditions: RuleConditions;
+  folder_ids: number[];
+}
+
+export interface RuleCount {
+  rule_id: number;
+  name: string;
+  matched: number;
+  added: number;
+}
+
+export interface RuleApplyReport {
+  matched: number;
+  added: number;
+  rules: RuleCount[];
+}
+
+export interface AttachmentPreview {
+  kind: "image" | "text";
+  filename: string;
+  mime: string;
+  bytes_base64?: string;
+  text?: string;
 }
 
 export interface Contact {

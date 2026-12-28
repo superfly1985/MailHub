@@ -29,6 +29,7 @@ tauri-plugin-autostart = "2"
 # 见设置页「通用 → 更新」；发版用 scripts/publish-update.mjs，签名密钥在本机 .apikey/tauri-signing.env
 # tauri-plugin-process 不需要：lib.rs 里已有 restart_app 命令负责更新后重启
 tauri-plugin-updater = "2"
+base64 = "0.22"
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }

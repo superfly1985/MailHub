@@ -131,8 +131,9 @@ async fn end_to_end_sync() {
     );
 
     // 标已读 → 服务器收到 STORE
-    let warning = service.set_flags(&[page.messages[0].id], Some(false), None).await.unwrap();
-    assert_eq!(warning, None, "在线操作不该有提示");
+    let result = service.set_flags(&[page.messages[0].id], Some(false), None).await.unwrap();
+    assert!(result.warnings.is_empty(), "在线操作不该有提示: {:?}", result.warnings);
+    assert_eq!(result.affected, 1);
     assert!(mock.saw("UID STORE 2 +FLAGS (\\Seen)"), "{:?}", mock.log());
     assert!(service.ctx().store.list_pending(&account.id).unwrap().is_empty(), "服务器做完就销账");
 
@@ -164,8 +165,9 @@ async fn end_to_end_sync() {
     // 离线时的操作先记账，重连后回放
     service.sync_manager().stop(&account.id);
     let second = service.list_messages(&filter(inbox.id)).unwrap().messages[0].id;
-    let warning = service.set_flags(&[second], Some(true), None).await.unwrap();
-    assert!(warning.unwrap().contains("未连接"));
+    let result = service.set_flags(&[second], Some(true), None).await.unwrap();
+    assert!(result.warning().is_some_and(|w| w.contains("未连接")), "{:?}", result.warnings);
+    assert_eq!(result.affected, 1);
     assert_eq!(service.ctx().store.list_pending(&account.id).unwrap().len(), 1);
     service.sync_manager().start(&account.id);
     wait_until("重连后回到空闲", &service, &mock, || {

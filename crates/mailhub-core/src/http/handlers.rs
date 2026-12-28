@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use crate::error::Error;
 use crate::model::*;
 use crate::db::AppSettings;
-use crate::service::{BackupContents, MessagePage, RestoreReport, Service};
+use crate::service::{BackupContents, BatchResult, MessagePage, RestoreReport, Service};
 use crate::service::blocking;
 
 use super::{encoded_filename, ok, query, Api, ApiError};
@@ -62,6 +62,16 @@ pub struct Body {
     /// 删除云端账号时是否连服务器上的账号一起删
     #[serde(default)]
     pub delete_cloud: bool,
+    /// 本地虚拟文件夹
+    #[serde(default)]
+    pub folder_id: Option<i64>,
+    #[serde(default)]
+    pub add: bool,
+    /// 应用规则
+    #[serde(default)]
+    pub rule_id: Option<i64>,
+    #[serde(default)]
+    pub preview: bool,
 }
 
 fn required<'a>(q: &'a HashMap<String, String>, key: &str) -> Result<&'a str, Error> {
@@ -174,6 +184,7 @@ pub async fn messages_get(State(s): State<Arc<Service>>, uri: Uri) -> Api<Messag
     let f = MsgFilter {
         account_id: q.get("account_id").cloned(),
         folder_id: num(&q, "folder_id"),
+        local_folder_id: num(&q, "local_folder_id"),
         role: q.get("role").map(|r| FolderRole::parse(r)),
         query: q.get("q").cloned(),
         unread_only: flag(&q, "unread"),
@@ -189,26 +200,84 @@ pub async fn message(State(s): State<Arc<Service>>, Path(id): Path<i64>) -> Api<
     ok(s.get_message(id).await?)
 }
 
+/// 批量操作统一响应：保留单条 warning 兼容旧界面/MCP，同时给出完整提示列表和实际处理数
+fn batch_response(result: BatchResult) -> Value {
+    let warning = result.warning();
+    json!({
+        "ok": true,
+        "warning": warning,
+        "warnings": result.warnings,
+        "affected": result.affected,
+    })
+}
+
 pub async fn flags(State(s): State<Arc<Service>>, Json(b): Json<Body>) -> Api<Value> {
-    let warning = s.set_flags(&b.ids, b.unread, b.starred).await?;
-    ok(json!({ "ok": true, "warning": warning }))
+    let result = s.set_flags(&b.ids, b.unread, b.starred).await?;
+    ok(batch_response(result))
 }
 
 pub async fn delete_messages(State(s): State<Arc<Service>>, Json(b): Json<Body>) -> Api<Value> {
-    let warning = s.delete_messages(&b.ids, b.permanent).await?;
-    ok(json!({ "ok": true, "warning": warning }))
+    let result = s.delete_messages(&b.ids, b.permanent).await?;
+    ok(batch_response(result))
 }
 
 pub async fn move_messages(State(s): State<Arc<Service>>, Json(b): Json<Body>) -> Api<Value> {
     let to = b.to.or(b.to_folder_id).ok_or_else(|| Error::config("缺少目标文件夹 to"))?;
-    let warning = s.move_messages(&b.ids, to).await?;
-    ok(json!({ "ok": true, "warning": warning }))
+    let result = s.move_messages(&b.ids, to).await?;
+    ok(batch_response(result))
 }
 
 pub async fn fetch_full(State(s): State<Arc<Service>>, Json(b): Json<Body>) -> Api<Value> {
     let id = b.id.ok_or_else(|| Error::config("缺少 id"))?;
     s.fetch_full(id).await?;
     ok(json!({ "ok": true }))
+}
+
+// ---------- 本地虚拟文件夹与收信规则 ----------
+
+pub async fn local_folders_list(State(s): State<Arc<Service>>) -> Api<Vec<LocalFolder>> {
+    ok(s.list_local_folders()?)
+}
+
+pub async fn local_folder_save(
+    State(s): State<Arc<Service>>,
+    Json(input): Json<LocalFolderInput>,
+) -> Api<LocalFolder> {
+    ok(s.save_local_folder(&input)?)
+}
+
+pub async fn local_folder_delete(State(s): State<Arc<Service>>, Path(id): Path<i64>) -> Api<Value> {
+    s.delete_local_folder(id)?;
+    ok(json!({ "ok": true }))
+}
+
+pub async fn rules_list(State(s): State<Arc<Service>>) -> Api<Vec<LocalRule>> {
+    ok(s.list_rules()?)
+}
+
+pub async fn rule_save(
+    State(s): State<Arc<Service>>,
+    Json(input): Json<LocalRuleInput>,
+) -> Api<LocalRule> {
+    ok(s.save_rule(&input)?)
+}
+
+pub async fn rule_delete(State(s): State<Arc<Service>>, Path(id): Path<i64>) -> Api<Value> {
+    s.delete_rule(id)?;
+    ok(json!({ "ok": true }))
+}
+
+pub async fn rules_apply(State(s): State<Arc<Service>>, Json(b): Json<Body>) -> Api<RuleApplyReport> {
+    ok(s.apply_rules(b.rule_id, b.preview)?)
+}
+
+pub async fn messages_local_folders(
+    State(s): State<Arc<Service>>,
+    Json(b): Json<Body>,
+) -> Api<Value> {
+    let folder_id = b.folder_id.ok_or_else(|| Error::config("缺少 folder_id"))?;
+    let affected = s.set_local_folders(&b.ids, folder_id, b.add)?;
+    ok(json!({ "ok": true, "affected": affected }))
 }
 
 // ---------- 发送与草稿 ----------

@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 import { openComposeWindow } from "./windows";
+import { addSelected, retainVisible, toggleSelected } from "./selection";
 import type { Addr, Draft, DraftAttachment, FolderRole } from "./types";
 
 /** 左侧栏选中的位置 */
@@ -16,12 +17,14 @@ export interface Selection {
   starred?: boolean;
   /** 本地草稿 */
   drafts?: boolean;
+  /** 本地虚拟文件夹 */
+  localFolderId?: number;
   title: string;
 }
 
 export type QuickFilter = "all" | "unread" | "starred" | "attachments";
 
-export type SettingsTab = "general" | "accounts" | "mcp";
+export type SettingsTab = "general" | "accounts" | "rules" | "mcp";
 
 /** 打开写信窗口时带的内容 */
 export interface ComposePrefill {
@@ -56,6 +59,8 @@ interface UiState {
   filter: QuickFilter;
   limit: number;
   selectedId: number | null;
+  /** 批量操作勾选的邮件；当前打开阅读的邮件仍由 selectedId 表示 */
+  selectedIds: Set<number>;
   settingsOpen: boolean;
   settingsTab: SettingsTab;
   /** 侧栏点版本号跳转更新区块的信号，自增一次跳一次 */
@@ -68,6 +73,10 @@ interface UiState {
   setFilter: (f: QuickFilter) => void;
   loadMore: () => void;
   select: (id: number | null) => void;
+  toggleSelected: (id: number) => void;
+  addSelected: (ids: number[]) => void;
+  retainSelected: (visibleIds: number[]) => void;
+  clearSelected: () => void;
   /** 打开写信（独立窗口）；写什么由 prefill 决定 */
   openCompose: (prefill?: ComposePrefill) => void;
   openSettings: (tab?: SettingsTab) => void;
@@ -87,17 +96,22 @@ export const useUi = create<UiState>((set) => ({
   filter: "all",
   limit: 200,
   selectedId: null,
+  selectedIds: new Set(),
   settingsOpen: false,
   settingsTab: "general",
   updateSectionJump: 0,
   toasts: [],
 
   setPage: (page) => set({ page }),
-  setSelection: (selection) => set({ selection, selectedId: null, query: "", filter: "all", limit: 200 }),
-  setQuery: (query) => set({ query }),
-  setFilter: (filter) => set({ filter }),
+  setSelection: (selection) => set({ selection, selectedId: null, selectedIds: new Set(), query: "", filter: "all", limit: 200 }),
+  setQuery: (query) => set({ query, selectedIds: new Set() }),
+  setFilter: (filter) => set({ filter, selectedIds: new Set() }),
   loadMore: () => set((s) => ({ limit: s.limit + 200 })),
-  select: (selectedId) => set({ selectedId }),
+  select: (selectedId) => set({ selectedId, selectedIds: new Set() }),
+  toggleSelected: (id) => set((s) => ({ selectedIds: toggleSelected(s.selectedIds, id) })),
+  addSelected: (ids) => set((s) => ({ selectedIds: addSelected(s.selectedIds, ids) })),
+  retainSelected: (visibleIds) => set((s) => ({ selectedIds: retainVisible(s.selectedIds, visibleIds) })),
+  clearSelected: () => set({ selectedIds: new Set() }),
   // 写信永远在独立窗口：写一半切出去、切回来都不受主窗口影响
   openCompose: (prefill) => openComposeWindow(prefill),
   openSettings: (tab) => set({ settingsOpen: true, settingsTab: tab ?? "general" }),
@@ -113,7 +127,15 @@ export const useUi = create<UiState>((set) => ({
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((x) => x.id !== id) })),
 }));
 
+export function errorText(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  if (e && typeof e === "object" && "message" in e) {
+    const message = (e as { message?: unknown }).message;
+    if (typeof message === "string" && message) return message;
+  }
+  return String(e);
+}
+
 export function toastError(e: unknown) {
-  const text = e instanceof Error ? e.message : String(e);
-  useUi.getState().pushToast({ kind: "error", text: "操作失败", detail: text });
+  useUi.getState().pushToast({ kind: "error", text: "操作失败", detail: errorText(e) });
 }

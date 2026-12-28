@@ -22,10 +22,12 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import { AttachmentPreviewModal } from "./AttachmentPreviewModal";
 import { Avatar } from "./Avatar";
 import { MailFrame, bodyHtml, hasRemoteImages } from "./MailFrame";
 import { Button, EmptyState, IconButton, Spinner } from "./ui";
 import { api, system } from "../lib/api";
+import { previewKind } from "../lib/attachmentPreview";
 import { cn } from "../lib/cn";
 import { downloadAllAttachments } from "../lib/download";
 import { folderDisplayName, fmtFullDate, fmtSize, isImage } from "../lib/format";
@@ -73,7 +75,9 @@ function Placeholder() {
       title="选择一封邮件阅读"
       hint={
         <>
-          ↑ ↓ 切换邮件，Delete 删除
+          ↑ ↓ 切换邮件 · R 回复 · A 全部回复 · F 转发
+          <br />
+          U 标为未读 · / 搜索 · Delete 删除
           <br />
           搜索框支持 from: to: subject: is:unread has:attachment after:2026-01-01
         </>
@@ -204,54 +208,64 @@ function Toolbar({ d, onReply, onReplyAll, onForward }: { d: MessageDetail; onRe
     <button
       type="button"
       onClick={onClick}
+      title={label}
+      aria-label={label}
       className={cn(
-        "flex h-8 items-center gap-2 rounded-md px-2.5 text-[0.929rem] transition-colors hover:bg-surface-2",
+        // 窄阅读窗格只留图标，避免中文标签被挤成两行；宽了再展开文字
+        "flex h-8 w-8 shrink-0 items-center justify-center rounded-md px-0 text-[0.929rem] transition-colors hover:bg-surface-2 @min-[680px]:w-auto @min-[680px]:justify-start @min-[680px]:gap-2 @min-[680px]:px-2.5",
         danger && "text-danger hover:bg-danger/10",
       )}
     >
       {icon}
-      {label}
+      <span className="hidden whitespace-nowrap @min-[680px]:inline">{label}</span>
     </button>
   );
 
   return (
-    <div className="flex h-11 shrink-0 items-center gap-0.5 border-y border-line px-3">
-      {hasFiles && item(<Download className="h-4 w-4" />, "下载附件", () => void downloadAllAttachments(d.attachments))}
-      {item(<Reply className="h-4 w-4" />, "回复", onReply)}
-      {item(<ReplyAll className="h-4 w-4" />, "全部回复", onReplyAll)}
-      {item(<Forward className="h-4 w-4" />, "转发", onForward)}
-      <span className="mx-1 h-5 w-px bg-line" />
-      {archive && item(<Archive className="h-4 w-4" />, "归档", () => void move([d.id], archive.id))}
-      <div className="relative" ref={menuRef}>
-        {item(<FolderOpen className="h-4 w-4" />, "移动到", () => setMenu(!menu))}
-        {menu && (
-          <div className="animate-rise absolute top-10 z-20 max-h-80 w-48 overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-lg">
-            {(folders.data ?? [])
-              .filter((f) => f.id !== d.folder_id)
-              .map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => {
-                    setMenu(false);
-                    void move([d.id], f.id);
-                  }}
-                  className="flex h-8 w-full items-center rounded-md px-2.5 text-left text-[0.929rem] hover:bg-surface-2"
-                >
-                  <span className="truncate">{folderDisplayName(f)}</span>
-                </button>
-              ))}
-          </div>
+    <div className="@container shrink-0 border-y border-line">
+      <div className="flex h-11 items-center gap-0.5 overflow-x-auto overflow-y-hidden px-3">
+        {hasFiles && item(<Download className="h-4 w-4" />, "下载附件", () => void downloadAllAttachments(d.attachments))}
+        {item(<Reply className="h-4 w-4" />, "回复", onReply)}
+        {item(<ReplyAll className="h-4 w-4" />, "全部回复", onReplyAll)}
+        {item(<Forward className="h-4 w-4" />, "转发", onForward)}
+        <span className="mx-1 h-5 w-px shrink-0 bg-line" />
+        {archive && item(<Archive className="h-4 w-4" />, "归档", () => void move([d.id], archive.id))}
+        <div className="relative shrink-0" ref={menuRef}>
+          {item(<FolderOpen className="h-4 w-4" />, "移动到", () => setMenu(!menu))}
+          {menu && (
+            <div
+              role="menu"
+              aria-label="移动到文件夹"
+              className="animate-rise absolute top-10 z-20 max-h-80 w-48 overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-lg"
+            >
+              {(folders.data ?? [])
+                .filter((f) => f.id !== d.folder_id)
+                .map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenu(false);
+                      void move([d.id], f.id);
+                    }}
+                    className="flex h-8 w-full items-center rounded-md px-2.5 text-left text-[0.929rem] hover:bg-surface-2"
+                  >
+                    <span className="truncate">{folderDisplayName(f)}</span>
+                  </button>
+                ))}
+            </div>
+          )}
+        </div>
+        {item(<MailOpen className="h-4 w-4" />, "标为未读", () => void setFlags([d.id], { unread: true }))}
+        <span className="min-w-0 flex-1" />
+        {item(
+          <Trash className="h-4 w-4" />,
+          d.folder_role === "trash" ? "彻底删除" : "删除",
+          () => void remove([d.id], d.folder_role === "trash"),
+          true,
         )}
       </div>
-      {item(<MailOpen className="h-4 w-4" />, "标为未读", () => void setFlags([d.id], { unread: true }))}
-      <span className="flex-1" />
-      {item(
-        <Trash className="h-4 w-4" />,
-        d.folder_role === "trash" ? "彻底删除" : "删除",
-        () => void remove([d.id], d.folder_role === "trash"),
-        true,
-      )}
     </div>
   );
 }
@@ -310,6 +324,7 @@ function FetchFull({ id }: { id: number }) {
 function Attachments({ d }: { d: MessageDetail }) {
   const inline = d.attachments.filter((a) => a.inline && isImage(a.filename));
   const files = d.attachments.filter((a) => !inline.includes(a));
+  const [preview, setPreview] = useState<{ attachment: Attachment; emlAvailable: boolean } | null>(null);
 
   const saveOne = async (a: Attachment) => {
     try {
@@ -348,8 +363,14 @@ function Attachments({ d }: { d: MessageDetail }) {
             <div className="min-w-0">
               <button
                 type="button"
-                title="打开"
-                onClick={() => void system.openAttachment(a.id).catch(toastError)}
+                title={previewKind(a.filename, a.content_type) ? "预览" : "用默认程序打开"}
+                onClick={() => {
+                  if (previewKind(a.filename, a.content_type)) {
+                    setPreview({ attachment: a, emlAvailable: d.eml_available });
+                  } else {
+                    void system.openAttachment(a.id).catch(toastError);
+                  }
+                }}
                 className="block max-w-56 truncate text-left text-[0.929rem] font-medium text-[#1d4cc4] hover:underline"
               >
                 {a.filename}
@@ -368,6 +389,14 @@ function Attachments({ d }: { d: MessageDetail }) {
           </div>
         ))}
       </div>
+      {preview && (
+        <AttachmentPreviewModal
+          messageId={d.id}
+          emlAvailable={preview.emlAvailable}
+          attachment={preview.attachment}
+          onClose={() => setPreview(null)}
+        />
+      )}
     </div>
   );
 }

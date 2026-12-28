@@ -924,6 +924,11 @@ fn check_folders(
     Ok(())
 }
 
+/// 自动规则只处理新收到的邮件，已发送/草稿/已删除不是收信
+fn should_apply_rules(role: FolderRole) -> bool {
+    !matches!(role, FolderRole::Sent | FolderRole::Drafts | FolderRole::Trash)
+}
+
 #[derive(Clone, Copy)]
 enum Bodies {
     /// 只下载最后 n 封
@@ -965,7 +970,7 @@ fn sync_folder(
         if uids.len() > MAX_INITIAL {
             uids.drain(..uids.len() - MAX_INITIAL);
         }
-        let d = fetch_and_store(w, account, ctx, f, &uids, Bodies::Newest(INITIAL_BODIES))?;
+        let d = fetch_and_store(w, account, ctx, f, &uids, Bodies::Newest(INITIAL_BODIES), false)?;
         ctx.store.set_folder_sync(f.id, sel.uid_validity, sel.uid_next, true)?;
         ctx.store.set_last_uid(f.id, uids.last().copied().unwrap_or(0))?;
         if f.role == FolderRole::Sent {
@@ -984,7 +989,16 @@ fn sync_folder(
         .collect();
     let mut delta = Delta::default();
     if !new.is_empty() {
-        delta.merge(fetch_and_store(w, account, ctx, f, &new, bodies)?);
+        // 只有这里算"增量新到的邮件"：本地收信规则只对这批自动生效
+        delta.merge(fetch_and_store(
+            w,
+            account,
+            ctx,
+            f,
+            &new,
+            bodies,
+            should_apply_rules(f.role),
+        )?);
         ctx.store.set_last_uid(f.id, *new.last().unwrap())?;
     }
 
@@ -998,8 +1012,8 @@ fn sync_folder(
         }
         let missing: Vec<u32> = all.iter().filter(|u| !known.contains(u)).copied().collect();
         if !missing.is_empty() {
-            // 从别的文件夹移进来的、或比首次同步窗口更早的邮件
-            delta.merge(fetch_and_store(w, account, ctx, f, &missing, Bodies::Newest(INITIAL_BODIES))?);
+            // 从别的文件夹移进来的、或比首次同步窗口更早的邮件；不算新到邮件，不自动套规则
+            delta.merge(fetch_and_store(w, account, ctx, f, &missing, Bodies::Newest(INITIAL_BODIES), false)?);
         }
         if full_check {
             let mut known: Vec<u32> = known.into_iter().collect();
@@ -1115,7 +1129,8 @@ fn attach_structures(w: &mut Worker, headers: &mut [RawHeaders]) -> Result<()> {
     }
 }
 
-/// 取一批 UID 的邮件头入库。`bodies` 决定哪些新邮件顺带下载正文。
+/// 取一批 UID 的邮件头入库。`bodies` 决定哪些新邮件顺带下载正文；
+/// `apply_rules` 只在增量新邮件路径为 true，首次同步/补缺不自动套本地规则。
 fn fetch_and_store(
     w: &mut Worker,
     account: &Account,
@@ -1123,6 +1138,7 @@ fn fetch_and_store(
     f: &FolderSyncState,
     uids: &[u32],
     bodies: Bodies,
+    apply_rules: bool,
 ) -> Result<Delta> {
     let mut delta = Delta::default();
     if uids.is_empty() {
@@ -1173,6 +1189,20 @@ fn fetch_and_store(
         }
         if !fresh.is_empty() {
             download_bodies(w, ctx, account, &fresh)?;
+            if apply_rules {
+                // 正文/附件信息落库后再匹配条件；规则出错不能拖垮收信
+                let now = crate::db::now();
+                for (id, _) in &fresh {
+                    if let Err(e) = ctx.store.apply_rules_to_message(*id, now) {
+                        tracing::warn!(
+                            target: "mailhub_core::sync",
+                            message_id = *id,
+                            error = %e,
+                            "应用本地收信规则失败"
+                        );
+                    }
+                }
+            }
         }
     }
     Ok(delta)
@@ -1429,5 +1459,15 @@ mod tests {
         assert_eq!(retry_delay(&Error::auth("x"), &mut b), 1800);
         assert_eq!(retry_delay(&Error::network("x"), &mut b), 10);
         assert_eq!(retry_delay(&Error::network("x"), &mut b), 20);
+    }
+
+    #[test]
+    fn auto_rules_skip_sent_drafts_trash() {
+        assert!(should_apply_rules(FolderRole::Inbox));
+        assert!(should_apply_rules(FolderRole::Other));
+        assert!(should_apply_rules(FolderRole::Archive));
+        assert!(!should_apply_rules(FolderRole::Sent));
+        assert!(!should_apply_rules(FolderRole::Drafts));
+        assert!(!should_apply_rules(FolderRole::Trash));
     }
 }

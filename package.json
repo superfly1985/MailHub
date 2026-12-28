@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "typecheck": "tsc --noEmit",
+    "test:frontend": "node --experimental-strip-types --test tests/frontend/selection.test.ts tests/frontend/shortcuts.test.ts tests/frontend/attachmentPreview.test.ts",
     "preview": "vite preview",
     "tauri": "tauri"
   },

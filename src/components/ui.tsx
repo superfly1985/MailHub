@@ -157,12 +157,26 @@ export function Toggle({ checked, onChange, label, disabled }: { checked: boolea
   );
 }
 
-export function Checkbox({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label?: ReactNode }) {
+export function Checkbox({
+  checked,
+  onChange,
+  label,
+  ariaLabel,
+  title,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  label?: ReactNode;
+  ariaLabel?: string;
+  title?: string;
+}) {
   const box = (
     <button
       type="button"
       role="checkbox"
       aria-checked={checked}
+      aria-label={ariaLabel}
+      title={title}
       onClick={() => onChange(!checked)}
       className={cn(
         "flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors",

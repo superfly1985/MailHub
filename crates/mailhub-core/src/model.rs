@@ -411,6 +411,74 @@ pub struct SendResult {
     pub warning: Option<String>,
 }
 
+/// 本地虚拟文件夹：只在本机归类邮件，不映射到服务器上的文件夹。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalFolder {
+    pub id: i64,
+    pub name: String,
+    pub parent_id: Option<i64>,
+    pub created_at: i64,
+    pub message_count: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct LocalFolderInput {
+    pub id: Option<i64>,
+    pub name: String,
+    pub parent_id: Option<i64>,
+}
+
+/// 本地收信规则的条件：所有填写的字段按 AND 组合，留空表示不限制。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RuleConditions {
+    pub from: String,
+    pub to: String,
+    pub subject: String,
+    pub keywords: String,
+    pub has_attachments: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalRule {
+    pub id: i64,
+    pub name: String,
+    pub enabled: bool,
+    pub sort: i64,
+    pub conditions: RuleConditions,
+    pub folder_ids: Vec<i64>,
+    pub active_since: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct LocalRuleInput {
+    pub id: Option<i64>,
+    pub name: String,
+    pub enabled: bool,
+    pub conditions: RuleConditions,
+    pub folder_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleCount {
+    pub rule_id: i64,
+    pub name: String,
+    pub matched: i64,
+    pub added: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RuleApplyReport {
+    pub matched: i64,
+    pub added: i64,
+    pub rules: Vec<RuleCount>,
+}
+
 /// 列表/搜索的筛选条件。
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct MsgFilter {
@@ -420,6 +488,9 @@ pub struct MsgFilter {
     /// 指定文件夹
     #[serde(default)]
     pub folder_id: Option<i64>,
+    /// 只看归进某个本地虚拟文件夹的邮件
+    #[serde(default)]
+    pub local_folder_id: Option<i64>,
     /// 按角色跨账号聚合，例如"全部收件箱"
     #[serde(default)]
     pub role: Option<FolderRole>,

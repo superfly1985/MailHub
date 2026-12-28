@@ -9,13 +9,20 @@ import type {
   AppInfo,
   AppSettings,
   Attachment,
+  AttachmentPreview,
   Contact,
   ContactInput,
   ContactSyncReport,
   Draft,
   DraftAttachment,
   BackupContents,
+  BatchResponse,
   Folder,
+  LocalFolder,
+  LocalFolderInput,
+  LocalRule,
+  LocalRuleInput,
+  RuleApplyReport,
   McpConfig,
   MessageDetail,
   MessagePage,
@@ -80,13 +87,25 @@ export const api = {
   messages: (f: MsgFilter) => call<MessagePage>("POST", "messages", f),
   message: (id: number) => call<MessageDetail>("GET", `messages/${id}`),
   setFlags: (ids: number[], flags: { unread?: boolean; starred?: boolean }) =>
-    call<{ ok: true; warning: string | null }>("POST", "messages/flags", { ids, ...flags }),
+    call<BatchResponse>("POST", "messages/flags", { ids, ...flags }),
   deleteMessages: (ids: number[], permanent = false) =>
-    call<{ ok: true; warning: string | null }>("POST", "messages/delete", { ids, permanent }),
-    moveMessages: (ids: number[], toFolderId: number) =>
-      call<{ ok: true; warning: string | null }>("POST", "messages/move", { ids, to: toFolderId }),
-    fetchFull: (id: number) => call<{ ok: true }>("POST", "messages/fetch_full", { id }),
+    call<BatchResponse>("POST", "messages/delete", { ids, permanent }),
+  moveMessages: (ids: number[], toFolderId: number) =>
+    call<BatchResponse>("POST", "messages/move", { ids, to: toFolderId }),
+  fetchFull: (id: number) => call<{ ok: true }>("POST", "messages/fetch_full", { id }),
   sync: (accountId?: string) => call<SyncReport[]>("POST", "sync", { account_id: accountId ?? null }),
+
+  // 本地虚拟文件夹与规则（不改邮箱服务器）
+  localFolders: () => call<LocalFolder[]>("GET", "local-folders"),
+  saveLocalFolder: (f: LocalFolderInput) => call<LocalFolder>("POST", "local-folders", f),
+  deleteLocalFolder: (id: number) => call<{ ok: true }>("DELETE", `local-folders/${id}`),
+  rules: () => call<LocalRule[]>("GET", "rules"),
+  saveRule: (r: LocalRuleInput) => call<LocalRule>("POST", "rules", r),
+  deleteRule: (id: number) => call<{ ok: true }>("DELETE", `rules/${id}`),
+  applyRules: (ruleId: number | null, preview: boolean) =>
+    call<RuleApplyReport>("POST", "rules/apply", { rule_id: ruleId, preview }),
+  setLocalFolders: (ids: number[], folderId: number, add: boolean) =>
+    call<{ ok: true; affected: number }>("POST", "messages/local-folders", { ids, folder_id: folderId, add }),
 
   // 发送、草稿、附件
   send: (req: SendRequest) => call<SendResult>("POST", "send", req),
@@ -144,6 +163,7 @@ export const system = {
   info: () => invoke<AppInfo>("app_info"),
   mcpConfig: () => invoke<McpConfig>("mcp_config"),
   openAttachment: (id: number) => invoke<string>("open_attachment", { id }),
+  previewAttachment: (id: number) => invoke<AttachmentPreview>("preview_attachment", { id }),
   showInFolder: (path: string) => invoke<void>("show_in_folder", { path }),
   pickAttachments: () => invoke<DraftAttachment[]>("pick_attachments"),
   describeFiles: (paths: string[]) => invoke<DraftAttachment[]>("describe_files", { paths }),

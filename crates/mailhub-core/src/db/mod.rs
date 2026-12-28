@@ -14,8 +14,10 @@ mod contacts;
 mod drafts;
 mod folders;
 mod groups;
+mod local_folders;
 mod messages;
 mod pending;
+mod rules;
 mod stats;
 
 pub use folders::{infer_role, FolderSyncState};
@@ -180,6 +182,38 @@ CREATE TABLE IF NOT EXISTS pending_ops(
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS pending_account ON pending_ops(account_id);
+
+-- 本地虚拟文件夹：树形结构，只在本地归类邮件，不映射到服务器
+CREATE TABLE IF NOT EXISTS local_folders(
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT NOT NULL,
+  parent_id  INTEGER REFERENCES local_folders(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS local_folders_parent ON local_folders(parent_id);
+
+-- 邮件与本地文件夹的多对多关系。删文件夹只删归类关系，绝不删邮件
+CREATE TABLE IF NOT EXISTS message_local_folders(
+  message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  folder_id  INTEGER NOT NULL REFERENCES local_folders(id) ON DELETE CASCADE,
+  source     TEXT NOT NULL DEFAULT 'manual',
+  added_at   INTEGER NOT NULL,
+  PRIMARY KEY(message_id, folder_id)
+);
+CREATE INDEX IF NOT EXISTS message_local_folders_folder ON message_local_folders(folder_id);
+
+-- 本地收信规则；conditions/folder_ids 存 JSON
+CREATE TABLE IF NOT EXISTS rules(
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  name         TEXT NOT NULL,
+  enabled      INTEGER NOT NULL DEFAULT 1,
+  sort         INTEGER NOT NULL DEFAULT 0,
+  conditions   TEXT NOT NULL DEFAULT '{}',
+  folder_ids   TEXT NOT NULL DEFAULT '[]',
+  active_since INTEGER NOT NULL DEFAULT 0,
+  created_at   INTEGER NOT NULL,
+  updated_at   INTEGER NOT NULL
+);
 
 -- 全文索引（无内容表，正文由触发器和代码维护；contentless_delete 允许按 rowid 删除）。
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(

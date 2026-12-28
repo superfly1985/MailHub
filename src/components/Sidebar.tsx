@@ -6,7 +6,9 @@ import {
   ChevronDown,
   FileText,
   Folder,
+  FolderPlus,
   Inbox,
+  Pencil,
   PenLine,
   Settings,
   ShieldX,
@@ -15,16 +17,18 @@ import {
   Users,
 } from "lucide-react";
 import { Fragment, useEffect, useState, type ComponentType, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { ask } from "@tauri-apps/plugin-dialog";
 
 import { cn } from "../lib/cn";
-import { system } from "../lib/api";
+import { api, system } from "../lib/api";
 import { folderDisplayName, fmtRelative } from "../lib/format";
 import { loadPref, savePref } from "../lib/prefs";
-import { useAccounts, useAllFolders, useDrafts } from "../lib/queries";
-import { INBOX_ALL, type Selection, useUi } from "../lib/store";
+import { useAccounts, useAllFolders, useDrafts, useLocalFolders } from "../lib/queries";
+import { INBOX_ALL, toastError, type Selection, useUi } from "../lib/store";
 import { useUpdate } from "../lib/updater";
-import type { Folder as FolderT, FolderRole } from "../lib/types";
-import { IconButton } from "./ui";
+import type { Folder as FolderT, FolderRole, LocalFolder } from "../lib/types";
+import { Button, Field, IconButton, Input, Modal, Select } from "./ui";
 
 export const STARRED_ALL: Selection = { scope: "all", starred: true, title: "星标邮件" };
 export const DRAFTS_ALL: Selection = { scope: "all", drafts: true, title: "草稿箱" };
@@ -40,7 +44,37 @@ const ROLE_ICON: Record<FolderRole, ComponentType<{ className?: string }>> = {
 };
 
 function sameSelection(a: Selection, b: Selection) {
-  return a.scope === b.scope && a.folderId === b.folderId && a.role === b.role && !!a.starred === !!b.starred && !!a.drafts === !!b.drafts;
+  return a.scope === b.scope && a.folderId === b.folderId && a.role === b.role && a.localFolderId === b.localFolderId && !!a.starred === !!b.starred && !!a.drafts === !!b.drafts;
+}
+
+function localFolderRows(folders: LocalFolder[]): { folder: LocalFolder; depth: number }[] {
+  const children = new Map<number | null, LocalFolder[]>();
+  for (const f of folders) {
+    const key = f.parent_id;
+    const list = children.get(key) ?? [];
+    list.push(f);
+    children.set(key, list);
+  }
+  const rows: { folder: LocalFolder; depth: number }[] = [];
+  const visited = new Set<number>();
+  const walk = (parent: number | null, depth: number) => {
+    for (const f of children.get(parent) ?? []) {
+      if (visited.has(f.id)) continue;
+      visited.add(f.id);
+      rows.push({ folder: f, depth });
+      walk(f.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+  // 防御异常孤儿数据：父级删掉但基础设施未级联时也别把它藏起来
+  for (const f of folders) {
+    if (!visited.has(f.id)) {
+      visited.add(f.id);
+      rows.push({ folder: f, depth: 0 });
+      walk(f.id, 1);
+    }
+  }
+  return rows;
 }
 
 function SideItem({
@@ -125,12 +159,77 @@ export function Sidebar() {
   const accounts = useAccounts();
   const groups = useAllFolders();
   const drafts = useDrafts();
+  const localFolders = useLocalFolders();
   const selection = useUi((s) => s.selection);
   const setSelection = useUi((s) => s.setSelection);
   const page = useUi((s) => s.page);
   const setPage = useUi((s) => s.setPage);
   const openCompose = useUi((s) => s.openCompose);
   const openSettings = useUi((s) => s.openSettings);
+  const pushToast = useUi((s) => s.pushToast);
+  const qc = useQueryClient();
+  const [folderDialog, setFolderDialog] = useState<{ id?: number; name: string; parent_id: number | null } | null>(null);
+  const [folderBusy, setFolderBusy] = useState(false);
+  const refreshLocal = async () => {
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: ["local-folders"] }),
+      qc.invalidateQueries({ queryKey: ["messages"] }),
+    ]);
+  };
+  const saveFolder = async () => {
+    if (!folderDialog || folderBusy) return;
+    if (!folderDialog.name.trim()) {
+      pushToast({ kind: "warning", text: "请填写文件夹名称" });
+      return;
+    }
+    setFolderBusy(true);
+    try {
+      await api.saveLocalFolder({
+        id: folderDialog.id ?? null,
+        name: folderDialog.name.trim(),
+        parent_id: folderDialog.parent_id,
+      });
+      setFolderDialog(null);
+      await refreshLocal();
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+  const removeFolder = async (f: LocalFolder) => {
+    const all = localFolders.data ?? [];
+    const affected = new Set<number>([f.id]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const item of all) {
+        if (item.parent_id !== null && affected.has(item.parent_id) && !affected.has(item.id)) {
+          affected.add(item.id);
+          grew = true;
+        }
+      }
+    }
+    const childCount = affected.size - 1;
+    const scope = childCount > 0 ? `及其 ${childCount} 个子文件夹` : "";
+    const yes = await ask(`删除本地文件夹“${f.name}”${scope}？夹里的邮件不会被删除，只移除本地归类。`, {
+      title: "删除本地文件夹",
+      kind: "warning",
+      okLabel: "删除",
+      cancelLabel: "取消",
+    });
+    if (!yes) return;
+    try {
+      await api.deleteLocalFolder(f.id);
+      if (selection.localFolderId !== undefined && affected.has(selection.localFolderId)) {
+        setSelection(INBOX_ALL);
+        setPage("mail");
+      }
+      await refreshLocal();
+    } catch (e) {
+      toastError(e);
+    }
+  };
   // 标题旁的版本号：有更新时带红点，点击直达设置里的更新区块
   const openUpdateSection = useUi((s) => s.openUpdateSection);
   const updateAvailable = useUpdate((s) => s.phase === "available");
@@ -229,10 +328,86 @@ export function Sidebar() {
           />
         </div>
 
-        {single &&
-          single.folders.map((f) => (
-            <FolderItem key={f.id} folder={f} active={mailActive} alsoActive={f.role === "inbox"} selection={selection} setSelection={setSelection} />
-          ))}
+        <div className="mt-4">
+          <div className="mb-0.5 flex items-center justify-between px-2">
+            <span className="px-0.5 text-xs font-semibold text-fg-2">本地文件夹</span>
+            <button
+              type="button"
+              title="新建本地文件夹"
+              aria-label="新建本地文件夹"
+              onClick={() => setFolderDialog({ name: "", parent_id: null })}
+              className="flex h-5 w-5 items-center justify-center rounded text-fg-3 transition-colors hover:bg-surface-2 hover:text-fg"
+            >
+              <FolderPlus className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="space-y-0.5">
+            {localFolderRows(localFolders.data ?? []).map(({ folder, depth }) => {
+              const active = mailActive && selection.localFolderId === folder.id;
+              return (
+                <div key={folder.id} className="group relative">
+                  <button
+                    type="button"
+                    title={`${folder.name} · 共 ${folder.message_count} 封`}
+                    onClick={() => goMail({ scope: "all", localFolderId: folder.id, title: folder.name })}
+                    className={cn(
+                      "flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm transition-colors duration-100",
+                      active ? "bg-accent-soft font-medium text-accent-fg" : "text-fg-2 hover:bg-surface-2 hover:text-fg",
+                    )}
+                    style={{ paddingLeft: `${10 + depth * 14}px` }}
+                  >
+                    <Folder className={cn("h-4 w-4 shrink-0", active ? "text-accent" : "text-fg-3")} />
+                    <span className="min-w-0 flex-1 truncate">{folder.name}</span>
+                    {folder.message_count > 0 && (
+                      <span className={cn("shrink-0 text-xs tabular-nums", active ? "text-accent-fg" : "text-fg-3")}>
+                        {folder.message_count}
+                      </span>
+                    )}
+                  </button>
+                  <div className="absolute right-1 top-1/2 hidden -translate-y-1/2 items-center gap-0.5 rounded bg-bg/95 group-hover:flex">
+                    <button
+                      type="button"
+                      title="编辑本地文件夹"
+                      aria-label="编辑本地文件夹"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setFolderDialog({ id: folder.id, name: folder.name, parent_id: folder.parent_id });
+                      }}
+                      className="flex h-6 w-6 items-center justify-center rounded text-fg-3 hover:bg-surface-2 hover:text-fg"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      title="删除本地文件夹"
+                      aria-label="删除本地文件夹"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void removeFolder(folder);
+                      }}
+                      className="flex h-6 w-6 items-center justify-center rounded text-fg-3 hover:bg-danger/10 hover:text-danger"
+                    >
+                      <Trash className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {single && (
+          <div className="mt-4">
+            <div className="mb-0.5 px-2">
+              <span className="px-0.5 text-xs font-semibold text-fg-2">邮箱文件夹</span>
+            </div>
+            <div className="space-y-0.5">
+              {single.folders.map((f) => (
+                <FolderItem key={f.id} folder={f} active={mailActive} alsoActive={f.role === "inbox"} selection={selection} setSelection={setSelection} />
+              ))}
+            </div>
+          </div>
+        )}
 
         {groups.length > 1 &&
           groups.map(({ account, folders }) => {
@@ -301,6 +476,68 @@ export function Sidebar() {
         {navItem(page === "contacts", "通讯录", <Users className="h-4 w-4" />, () => setPage("contacts"))}
         {navItem(page === "stats", "统计", <ChartColumn className="h-4 w-4" />, () => setPage("stats"))}
       </div>
+      {folderDialog && (
+        <Modal
+          open
+          onClose={() => setFolderDialog(null)}
+          title={folderDialog.id ? "编辑本地文件夹" : "新建本地文件夹"}
+          width="max-w-md"
+          footer={
+            <>
+              <Button onClick={() => setFolderDialog(null)}>取消</Button>
+              <Button variant="primary" disabled={folderBusy} onClick={() => void saveFolder()}>
+                {folderBusy ? "保存中…" : "保存"}
+              </Button>
+            </>
+          }
+        >
+          <div className="space-y-4 p-5">
+            <Field label="名称">
+              <Input
+                value={folderDialog.name}
+                onChange={(e) => setFolderDialog({ ...folderDialog, name: e.target.value })}
+                autoFocus
+                maxLength={80}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) void saveFolder();
+                }}
+              />
+            </Field>
+            <Field label="上级文件夹">
+              <Select
+                value={folderDialog.parent_id ?? ""}
+                onChange={(e) =>
+                  setFolderDialog({
+                    ...folderDialog,
+                    parent_id: e.target.value ? Number(e.target.value) : null,
+                  })
+                }
+              >
+                <option value="">（顶层）</option>
+                {localFolderRows(localFolders.data ?? [])
+                  .filter(({ folder }) => {
+                    // 不能把上级设成自己或自己的后代，否则会形成环
+                    if (folderDialog.id === undefined) return true;
+                    const all = localFolders.data ?? [];
+                    let cursor: number | null = folder.id;
+                    while (cursor !== null) {
+                      if (cursor === folderDialog.id) return false;
+                      cursor = all.find((f) => f.id === cursor)?.parent_id ?? null;
+                    }
+                    return true;
+                  })
+                  .map(({ folder, depth }) => (
+                    <option key={folder.id} value={folder.id}>
+                      {"　".repeat(depth)}
+                      {folder.name}
+                    </option>
+                  ))}
+              </Select>
+            </Field>
+            <p className="text-xs leading-relaxed text-fg-3">本地文件夹只在 MailHub 内归类邮件，不改变邮箱服务器上的文件夹或邮件位置。</p>
+          </div>
+        </Modal>
+      )}
     </aside>
   );
 }

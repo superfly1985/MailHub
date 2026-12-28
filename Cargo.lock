@@ -2507,6 +2507,7 @@ dependencies = [
 name = "mailhub-app"
 version = "0.6.0"
 dependencies = [
+ "base64 0.22.1",
  "image",
  "mailhub-core",
  "serde",

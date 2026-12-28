@@ -1,6 +1,7 @@
 // 中间一栏：搜索、筛选、邮件列表（虚拟滚动，几万封也不卡）。
 
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { ask } from "@tauri-apps/plugin-dialog";
 import {
   CircleX,
   Download,
@@ -23,17 +24,19 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { Avatar } from "./Avatar";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
-import { Button, EmptyState, Spinner } from "./ui";
+import { Button, Checkbox, EmptyState, Spinner } from "./ui";
 import { cn } from "../lib/cn";
 import { folderDisplayName, fmtDate, fmtRelative } from "../lib/format";
 import { tagColor } from "../lib/tags";
 import { api } from "../lib/api";
 import { downloadAllAttachments } from "../lib/download";
 import { forwardPrefill, replyAllPrefill, replyPrefill } from "../lib/composePrefill";
-import { useAccounts, useDrafts, useMailActions, useMessages } from "../lib/queries";
+import { useAccounts, useDrafts, useFolders, useLocalFolders, useMailActions, useMessages } from "../lib/queries";
+import { selectRange } from "../lib/selection";
+import { hasBlockingOverlay, isEditableTarget, resolveListShortcut } from "../lib/shortcuts";
 import { toastError, useUi, type ComposePrefill, type QuickFilter } from "../lib/store";
 import { openReaderWindow } from "../lib/windows";
-import type { Draft, Folder as FolderT, MessageDetail, MessageSummary } from "../lib/types";
+import type { Draft, Folder as FolderT, LocalFolder, MessageDetail, MessageSummary } from "../lib/types";
 
 /** 行高初值：三行文字加内边距的自然高度。只是给未渲染区域的滚动条一个估计，实际高度渲染后逐行实测 */
 const ROW_HEIGHT_ESTIMATE = 81;
@@ -45,12 +48,27 @@ const FILTERS: { key: QuickFilter; label: string }[] = [
   { key: "attachments", label: "附件" },
 ];
 
+function localFolderPath(folders: LocalFolder[], folder: LocalFolder): string {
+  const names = [folder.name];
+  const seen = new Set([folder.id]);
+  let parent = folder.parent_id;
+  while (parent !== null && !seen.has(parent)) {
+    const p = folders.find((f) => f.id === parent);
+    if (!p) break;
+    seen.add(p.id);
+    names.unshift(p.name);
+    parent = p.parent_id;
+  }
+  return names.join(" / ");
+}
+
 export function MessageList() {
   const selection = useUi((s) => s.selection);
   return (
     // min-h-0 不能省：否则 section 的自动最小高度会撑到列表全部内容，容器失去溢出，滚轮滚不动
     <section className="flex min-h-0 min-w-0 flex-1 flex-col border-r border-line bg-surface">
       <ListHeader />
+      <BulkActions />
       {selection.drafts ? <DraftList /> : <MessageRows />}
     </section>
   );
@@ -58,14 +76,20 @@ export function MessageList() {
 
 function ListHeader() {
   const title = useUi((s) => s.selection.title);
+  const isDrafts = useUi((s) => s.selection.drafts);
   const query = useUi((s) => s.query);
   const setQuery = useUi((s) => s.setQuery);
   const filter = useUi((s) => s.filter);
   const setFilter = useUi((s) => s.setFilter);
   const pushToast = useUi((s) => s.pushToast);
+  const selectedIds = useUi((s) => s.selectedIds);
+  const addSelected = useUi((s) => s.addSelected);
+  const clearSelected = useUi((s) => s.clearSelected);
   const { data } = useMessages();
   const [syncing, setSyncing] = useState(false);
   const busy = useRef(false);
+  const messages = data?.messages ?? [];
+  const allSelected = messages.length > 0 && messages.every((m) => selectedIds.has(m.id));
 
   const sync = async () => {
     if (busy.current) return;
@@ -89,8 +113,25 @@ function ListHeader() {
 
   return (
     <div className="shrink-0 border-b border-line">
-      <div className="flex h-12 items-center gap-2 px-4">
+      <div className="group flex h-12 items-center gap-2 px-4">
         <h1 className="min-w-0 flex-1 truncate text-[1.071rem] font-semibold">{title}</h1>
+        {!isDrafts && messages.length > 0 && (
+          <span
+            className={cn(
+              "flex shrink-0 items-center transition-opacity",
+              selectedIds.size > 0
+                ? "opacity-100"
+                : "opacity-0 focus-within:opacity-100 group-hover:opacity-100",
+            )}
+          >
+            <Checkbox
+              checked={allSelected}
+              onChange={(next) => (next ? addSelected(messages.map((m) => m.id)) : clearSelected())}
+              ariaLabel={allSelected ? "取消全选当前列表" : "全选当前列表"}
+              title={allSelected ? "取消全选当前列表" : `全选当前已加载的 ${messages.length} 封邮件`}
+            />
+          </span>
+        )}
         {data && <span className="shrink-0 text-xs tabular-nums text-fg-3">{data.total} 封</span>}
         <Button size="sm" variant="ghost" onClick={sync} aria-label="立即同步" title="立即同步">
           <RefreshCw className={cn("h-4 w-4", syncing && "animate-spin-slow")} />
@@ -100,6 +141,7 @@ function ListHeader() {
         <div className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md bg-surface-2 px-2.5 focus-within:ring-2 focus-within:ring-accent/30">
           <Search className="h-3.5 w-3.5 shrink-0 text-fg-3" />
           <input
+            id="mail-search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="搜索邮件，如 from:张三 is:unread"
@@ -132,14 +174,201 @@ function ListHeader() {
   );
 }
 
+/** 勾选多封邮件后出现的批量操作条 */
+function BulkActions() {
+  const selectedIds = useUi((s) => s.selectedIds);
+  const clearSelected = useUi((s) => s.clearSelected);
+  const { data } = useMessages();
+  const localFolders = useLocalFolders();
+  const { setFlags, remove, move, setLocalFolders } = useMailActions();
+  const [busy, setBusy] = useState(false);
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [localMenu, setLocalMenu] = useState<"add" | "remove" | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const localMenuRef = useRef<HTMLDivElement>(null);
+
+  const selected = useMemo(
+    () => (data?.messages ?? []).filter((m) => selectedIds.has(m.id)),
+    [data, selectedIds],
+  );
+  const accountIds = useMemo(() => [...new Set(selected.map((m) => m.account_id))], [selected]);
+  const accountId = accountIds.length === 1 ? accountIds[0] : null;
+  const folders = useFolders(accountId);
+  const ids = selected.map((m) => m.id);
+
+  useEffect(() => {
+    setMoveOpen(false);
+    setLocalMenu(null);
+  }, [selectedIds]);
+
+  useEffect(() => {
+    if (!moveOpen && !localMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMoveOpen(false);
+      if (!localMenuRef.current?.contains(e.target as Node)) setLocalMenu(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.isComposing) {
+        setMoveOpen(false);
+        setLocalMenu(null);
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [moveOpen, localMenu]);
+
+  if (selectedIds.size === 0 || selected.length === 0) return null;
+
+  const run = async (action: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await action();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const actionClass =
+    "inline-flex h-7 shrink-0 items-center rounded-md px-2 text-xs transition-colors hover:bg-surface-2 disabled:pointer-events-none disabled:opacity-45";
+  const moveTitle =
+    accountIds.length > 1 ? "所选邮件属于不同账号，不能一起移动" : "移动到服务器文件夹";
+  const deleteSelected = async () => {
+    const trashCount = selected.filter((m) => m.folder_role === "trash").length;
+    if (trashCount > 0) {
+      const yes = await ask(
+        `所选邮件中有 ${trashCount} 封已在“已删除”中，继续会彻底删除且无法恢复；其余邮件会移到“已删除”。`,
+        { title: "删除邮件", kind: "warning", okLabel: "删除", cancelLabel: "取消" },
+      );
+      if (!yes) return;
+    }
+    await run(() => remove(ids));
+  };
+
+  return (
+    <div className="flex flex-wrap items-center gap-1 border-b border-line bg-accent-soft/60 px-3 py-1.5" role="toolbar" aria-label="批量操作">
+      <span className="mr-1 shrink-0 text-xs font-medium tabular-nums text-accent-fg">已选 {selected.length} 封</span>
+      <button type="button" disabled={busy} className={actionClass} onClick={() => void run(() => setFlags(ids, { unread: false }))}>
+        标为已读
+      </button>
+      <button type="button" disabled={busy} className={actionClass} onClick={() => void run(() => setFlags(ids, { unread: true }))}>
+        标为未读
+      </button>
+      <button type="button" disabled={busy} className={actionClass} onClick={() => void run(() => setFlags(ids, { starred: true }))}>
+        星标
+      </button>
+      <button type="button" disabled={busy} className={actionClass} onClick={() => void run(() => setFlags(ids, { starred: false }))}>
+        取消星标
+      </button>
+      <div className="relative shrink-0" ref={menuRef}>
+        <button
+          type="button"
+          disabled={busy || !accountId}
+          title={moveTitle}
+          className={actionClass}
+          onClick={() => {
+            setMoveOpen((v) => !v);
+            setLocalMenu(null);
+          }}
+        >
+          移动到
+        </button>
+        {moveOpen && accountId && (
+          <div
+            role="menu"
+            aria-label="移动到文件夹"
+            className="animate-rise absolute left-0 top-8 z-30 max-h-72 w-48 overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-lg"
+          >
+            {folders.isPending ? (
+              <div className="px-2 py-1.5 text-xs text-fg-3">加载中…</div>
+            ) : (folders.data ?? []).length === 0 ? (
+              <div className="px-2 py-1.5 text-xs text-fg-3">没有可用文件夹</div>
+            ) : (
+              (folders.data ?? []).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  role="menuitem"
+                  disabled={busy}
+                  onClick={() => {
+                    setMoveOpen(false);
+                    void run(() => move(ids, f.id));
+                  }}
+                  className="flex h-8 w-full items-center rounded-md px-2.5 text-left text-[0.929rem] hover:bg-surface-2 disabled:opacity-45"
+                >
+                  <span className="truncate">{folderDisplayName(f)}</span>
+                </button>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+      <div className="relative flex shrink-0 items-center gap-1" ref={localMenuRef}>
+        {(["add", "remove"] as const).map((kind) => (
+          <div key={kind} className="relative">
+            <button
+              type="button"
+              disabled={busy || (localFolders.data?.length ?? 0) === 0}
+              title={(localFolders.data?.length ?? 0) === 0 ? "先在左侧新建本地文件夹" : "只改 MailHub 内的本地归类，不改邮箱服务器"}
+              className={actionClass}
+              onClick={() => {
+                setLocalMenu(localMenu === kind ? null : kind);
+                setMoveOpen(false);
+              }}
+            >
+              {kind === "add" ? "加入本地文件夹" : "移出本地文件夹"}
+            </button>
+            {localMenu === kind && (
+              <div
+                role="menu"
+                aria-label={kind === "add" ? "加入本地文件夹" : "移出本地文件夹"}
+                className="animate-rise absolute left-0 top-8 z-30 max-h-72 w-52 overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-lg"
+              >
+                {(localFolders.data ?? []).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    role="menuitem"
+                    disabled={busy}
+                    onClick={() => {
+                      setLocalMenu(null);
+                      void run(() => setLocalFolders(ids, f.id, kind === "add"));
+                    }}
+                    className="flex h-8 w-full items-center rounded-md px-2.5 text-left text-[0.929rem] hover:bg-surface-2 disabled:opacity-45"
+                  >
+                    <span className="truncate">{localFolderPath(localFolders.data ?? [], f)}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+      <button type="button" disabled={busy} className={cn(actionClass, "text-danger hover:bg-danger/10")} onClick={() => void deleteSelected()}>
+        删除
+      </button>
+      <button type="button" disabled={busy} className={cn(actionClass, "ml-auto text-fg-2")} onClick={clearSelected}>
+        取消选择
+      </button>
+    </div>
+  );
+}
+
 function MessageRows() {
   const { data, isPending, isError, error } = useMessages();
   const selectedId = useUi((s) => s.selectedId);
+  const selectedIds = useUi((s) => s.selectedIds);
   const select = useUi((s) => s.select);
+  const toggleSelected = useUi((s) => s.toggleSelected);
+  const addSelected = useUi((s) => s.addSelected);
   const query = useUi((s) => s.query);
   const scope = useUi((s) => s.selection.scope);
   const accounts = useAccounts();
-  const { remove } = useMailActions();
+  const { remove, setFlags } = useMailActions();
+  const anchorRef = useRef<number | null>(null);
   const showAccount = scope === "all" && (accounts.data?.length ?? 0) > 1;
 
   // 右键菜单：一条列表同时只开一个；"移动到"的文件夹列表懒加载
@@ -172,34 +401,113 @@ function MessageRows() {
   const listKey = useUi((s) => `${s.selection.scope}|${s.selection.folderId ?? ""}|${s.selection.role ?? ""}|${s.selection.starred ? 1 : ""}|${s.query}`);
   useEffect(() => {
     parentRef.current?.scrollTo({ top: 0 });
+    anchorRef.current = null;
   }, [listKey]);
   useEffect(() => {
     const idx = messagesRef.current.findIndex((m) => m.id === selectedId);
     if (idx >= 0) virtualizer.scrollToIndex(idx, { align: "auto" });
   }, [selectedId, virtualizer]);
 
+  // 列表刷新后去掉已经不在当前结果里的勾选项
+  useEffect(() => {
+    const ui = useUi.getState();
+    if (ui.selectedIds.size > 0) ui.retainSelected(messages.map((m) => m.id));
+  }, [messages]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null;
-      if (t?.closest("input, textarea, select, [contenteditable='true']")) return;
       const ui = useUi.getState();
       if (ui.settingsOpen || ui.page !== "mail") return;
+      const action = resolveListShortcut(e, {
+        blocked: hasBlockingOverlay(document),
+        editable: isEditableTarget(e.target),
+      });
+      if (!action) return;
+
+      if (action === "search") {
+        e.preventDefault();
+        const input = document.getElementById("mail-search") as HTMLInputElement | null;
+        input?.focus();
+        input?.select();
+        return;
+      }
+
       const msgs = messagesRef.current;
       if (!msgs.length) return;
       const idx = msgs.findIndex((m) => m.id === ui.selectedId);
-      if (e.key === "ArrowDown") {
+      if (action === "down") {
         e.preventDefault();
         ui.select(msgs[Math.min(idx + 1, msgs.length - 1)].id);
-      } else if (e.key === "ArrowUp") {
+        return;
+      }
+      if (action === "up") {
         e.preventDefault();
         ui.select(msgs[Math.max(idx - 1, 0)].id);
-      } else if (e.key === "Delete" && idx >= 0) {
-        void remove([msgs[idx].id]);
+        return;
+      }
+
+      const checked = msgs.filter((m) => ui.selectedIds.has(m.id)).map((m) => m.id);
+      const targets = checked.length ? checked : idx >= 0 ? [msgs[idx].id] : [];
+      if (!targets.length) return;
+
+      if (action === "delete") {
+        e.preventDefault();
+        const trashCount = msgs.filter((m) => targets.includes(m.id) && m.folder_role === "trash").length;
+        const runDelete = async () => {
+          if (trashCount > 0) {
+            const yes = await ask(
+              `所选邮件中有 ${trashCount} 封已在“已删除”中，继续会彻底删除且无法恢复；其余邮件会移到“已删除”。`,
+              { title: "删除邮件", kind: "warning", okLabel: "删除", cancelLabel: "取消" },
+            );
+            if (!yes) return;
+          }
+          await remove(targets);
+        };
+        void runDelete();
+        return;
+      }
+      if (action === "unread") {
+        e.preventDefault();
+        void setFlags(targets, { unread: true });
+        return;
+      }
+      // 多选时回复/转发目标不明确，不猜第一封
+      if (targets.length !== 1) return;
+      const targetId = targets[0];
+      const composeFrom = async (build: (d: MessageDetail) => ComposePrefill | Promise<ComposePrefill>) => {
+        try {
+          const d = await api.message(targetId);
+          ui.openCompose(await build(d));
+        } catch (err) {
+          toastError(err);
+        }
+      };
+      if (action === "reply") {
+        e.preventDefault();
+        void composeFrom(replyPrefill);
+      } else if (action === "reply_all") {
+        e.preventDefault();
+        void composeFrom(replyAllPrefill);
+      } else if (action === "forward") {
+        e.preventDefault();
+        void composeFrom(forwardPrefill);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [remove]);
+  }, [remove, setFlags]);
+
+  const toggleRow = (id: number, extend: boolean) => {
+    if (extend) {
+      const anchor = anchorRef.current;
+      if (anchor !== null) {
+        addSelected(selectRange(messages.map((m) => m.id), anchor, id));
+        return;
+      }
+    }
+    toggleSelected(id);
+    anchorRef.current = id;
+  };
 
 
   if (isPending) {
@@ -219,12 +527,21 @@ function MessageRows() {
       drafts: ["服务器上没有草稿", "MailHub 里写的草稿在左侧“草稿箱”中"],
       trash: ["已删除是空的"],
       junk: ["没有垃圾邮件"],
-      starred: ["还没有星标邮件", "点亮邮件前的星标，重要的信就集中在这里"],
+      starred: ["还没有星标邮件", "点亮行尾日期旁的星标，重要的信就集中在这里"],
     };
     if (query.trim()) {
       return <EmptyState icon={<Search />} title="没有匹配的邮件" hint="换个关键词，或试试 from:张三 is:unread has:attachment 这类写法" />;
     }
     const s = useUi.getState();
+    if (s.selection.localFolderId && s.filter === "all") {
+      return (
+        <EmptyState
+          icon={<Inbox />}
+          title="这个本地文件夹里还没有邮件"
+          hint="勾选邮件后用“加入本地文件夹”归进来，也可以在设置里新建收信规则自动归类"
+        />
+      );
+    }
     const [title, hint] = empty[s.selection.starred || s.filter === "starred" ? "starred" : (s.selection.role ?? "")] ?? ["这里还没有邮件", undefined];
     return <EmptyState icon={<Inbox />} title={title} hint={hint} />;
   }
@@ -242,7 +559,16 @@ function MessageRows() {
               style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${v.start}px)` }}
               onContextMenu={(e) => openMenu(e, m)}
             >
-              <MessageRow message={m} selected={m.id === selectedId} showAccount={showAccount} onSelect={() => select(m.id)} onOpenWindow={() => openReaderWindow(m.id)} />
+              <MessageRow
+                message={m}
+                selected={m.id === selectedId}
+                checked={selectedIds.has(m.id)}
+                selecting={selectedIds.size > 0}
+                showAccount={showAccount}
+                onSelect={(extend) => (extend ? toggleRow(m.id, true) : select(m.id))}
+                onToggle={(extend) => toggleRow(m.id, extend)}
+                onOpenWindow={() => openReaderWindow(m.id)}
+              />
             </div>
           );
         })}
@@ -312,14 +638,21 @@ function MessageContextMenu({
 const MessageRow = memo(function MessageRow({
   message: m,
   selected,
+  checked,
+  selecting,
   showAccount,
   onSelect,
+  onToggle,
   onOpenWindow,
 }: {
   message: MessageSummary;
   selected: boolean;
+  checked: boolean;
+  /** 列表里有任意一封被勾选：所有行的复选框保持可见，方便继续多选 */
+  selecting: boolean;
   showAccount: boolean;
-  onSelect: () => void;
+  onSelect: (extend: boolean) => void;
+  onToggle: (extend: boolean) => void;
   /** 双击 = 在独立窗口里读 */
   onOpenWindow: () => void;
 }) {
@@ -345,7 +678,7 @@ const MessageRow = memo(function MessageRow({
     <div
       role="option"
       aria-selected={selected}
-      onClick={onSelect}
+      onClick={(e) => onSelect(e.shiftKey)}
       onDoubleClick={onOpenWindow}
       className={cn(
         "group relative flex cursor-default gap-2.5 border-b border-line/60 px-3 py-2.5 transition-colors duration-75",
@@ -354,21 +687,32 @@ const MessageRow = memo(function MessageRow({
     >
       {/* 未读竖条：光靠字重和颜色区分已读未读不够醒目 */}
       {m.unread && <span className="absolute inset-y-0 left-0 w-[3px] shrink-0 bg-accent" aria-hidden />}
-      <button
-        type="button"
-        aria-label={m.starred ? "取消星标" : "标为星标"}
-        title={m.starred ? "取消星标" : "星标"}
-        onClick={(e) => {
-          e.stopPropagation();
-          void setFlags([m.id], { starred: !m.starred });
-        }}
+      <span
         className={cn(
-          "mt-3.5 flex h-5 w-5 shrink-0 items-center justify-center rounded transition-opacity",
-          m.starred ? "text-warning opacity-100" : "text-fg-3 opacity-0 hover:opacity-100 group-hover:opacity-70",
+          "mt-2.5 flex h-5 w-5 shrink-0 items-center justify-center transition-opacity",
+          checked
+            ? "opacity-100"
+            : selecting
+              ? "opacity-70 group-hover:opacity-100"
+              : "opacity-0 focus-within:opacity-100 group-hover:opacity-100",
         )}
+        onClickCapture={(e) => {
+          if (e.shiftKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            onToggle(true);
+          }
+        }}
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+        title="选择邮件"
       >
-        <Star className="h-4 w-4" fill={m.starred ? "currentColor" : "none"} />
-      </button>
+        <Checkbox
+          checked={checked}
+          onChange={() => onToggle(false)}
+          ariaLabel={checked ? "取消选择邮件" : "选择邮件"}
+        />
+      </span>
 
       <Avatar name={who} email={whoEmail} size={36} className="mt-1.5" />
 
@@ -401,7 +745,60 @@ const MessageRow = memo(function MessageRow({
               {m.account_label}
             </span>
           )}
-          <span className="ml-auto shrink-0 text-xs tabular-nums text-fg-3">{fmtDate(m.date)}</span>
+          <div className="relative ml-auto flex shrink-0 items-center gap-1">
+            <span className="shrink-0 text-xs tabular-nums text-fg-3">{fmtDate(m.date)}</span>
+            <button
+              type="button"
+              aria-label={m.starred ? "取消星标" : "标为星标"}
+              title={m.starred ? "取消星标" : "星标"}
+              onClick={(e) => {
+                e.stopPropagation();
+                void setFlags([m.id], { starred: !m.starred });
+              }}
+              onDoubleClick={(e) => e.stopPropagation()}
+              className={cn(
+                "relative z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors",
+                m.starred ? "text-warning hover:bg-surface-2" : "text-fg-3 hover:bg-surface-2 hover:text-fg-2",
+              )}
+            >
+              <Star className="h-4 w-4" fill={m.starred ? "currentColor" : "none"} />
+            </button>
+            <div
+              className="absolute right-full top-1/2 z-20 mr-1.5 hidden -translate-y-1/2 items-center gap-0.5 rounded-md border border-line bg-surface p-0.5 shadow-sm group-hover:flex"
+              onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+            >
+              {m.has_attachments && (
+                <button
+                  type="button"
+                  title="下载附件"
+                  aria-label="下载附件"
+                  onClick={() => void download()}
+                  className="flex h-6 w-6 items-center justify-center rounded text-fg-2 hover:bg-surface-2 hover:text-fg"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <button
+                type="button"
+                title={m.unread ? "标为已读" : "标为未读"}
+                aria-label={m.unread ? "标为已读" : "标为未读"}
+                onClick={() => void setFlags([m.id], { unread: !m.unread })}
+                className="flex h-6 w-6 items-center justify-center rounded text-fg-2 hover:bg-surface-2 hover:text-fg"
+              >
+                {m.unread ? <MailOpen className="h-3.5 w-3.5" /> : <span className="h-2 w-2 rounded-full bg-accent" />}
+              </button>
+              <button
+                type="button"
+                title="删除"
+                aria-label="删除"
+                onClick={() => void remove([m.id], m.folder_role === "trash")}
+                className="flex h-6 w-6 items-center justify-center rounded text-fg-2 hover:bg-danger/10 hover:text-danger"
+              >
+                <Trash className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
         </div>
         <div className="flex items-center gap-1.5">
           {m.has_attachments && <Paperclip className="h-3.5 w-3.5 shrink-0 text-fg-3" />}
@@ -410,41 +807,6 @@ const MessageRow = memo(function MessageRow({
           </span>
         </div>
         <div className="truncate text-[0.929rem] leading-5 text-fg-3">{m.snippet}</div>
-      </div>
-
-      <div
-        className="absolute right-9 top-2 hidden items-center gap-0.5 rounded-md border border-line bg-surface p-0.5 shadow-sm group-hover:flex"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {m.has_attachments && (
-          <button
-            type="button"
-            title="下载附件"
-            aria-label="下载附件"
-            onClick={() => void download()}
-            className="flex h-6 w-6 items-center justify-center rounded text-fg-2 hover:bg-surface-2 hover:text-fg"
-          >
-            <Download className="h-3.5 w-3.5" />
-          </button>
-        )}
-        <button
-          type="button"
-          title={m.unread ? "标为已读" : "标为未读"}
-          aria-label={m.unread ? "标为已读" : "标为未读"}
-          onClick={() => void setFlags([m.id], { unread: !m.unread })}
-          className="flex h-6 w-6 items-center justify-center rounded text-fg-2 hover:bg-surface-2 hover:text-fg"
-        >
-          {m.unread ? <MailOpen className="h-3.5 w-3.5" /> : <span className="h-2 w-2 rounded-full bg-accent" />}
-        </button>
-        <button
-          type="button"
-          title="删除"
-          aria-label="删除"
-          onClick={() => void remove([m.id])}
-          className="flex h-6 w-6 items-center justify-center rounded text-fg-2 hover:bg-danger/10 hover:text-danger"
-        >
-          <Trash className="h-3.5 w-3.5" />
-        </button>
       </div>
     </div>
   );
