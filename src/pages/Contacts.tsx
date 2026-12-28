@@ -217,7 +217,7 @@ export function Contacts() {
                     <Th className="w-16">来源</Th>
                     <Th className="w-16 text-right">来往</Th>
                     <Th className="w-20 text-right">最近</Th>
-                    <Th className="w-24" />
+                    <Th className="w-32" />
                   </tr>
                 </thead>
                 <tbody>
@@ -244,25 +244,25 @@ export function Contacts() {
                       </td>
                       <td className="text-right tabular-nums text-fg-2">{c.hit_count}</td>
                       <td className="overflow-hidden whitespace-nowrap text-right text-xs text-fg-3">{fmtRelative(c.last_seen)}</td>
-                      <td>
-                        <div className="flex items-center justify-end gap-0.5 pr-2 opacity-0 transition-opacity group-hover:opacity-100">
+                      <td className="overflow-hidden">
+                        <div className="flex items-center justify-end gap-0.5 pr-1.5 opacity-0 transition-opacity group-hover:opacity-100">
                           <Button
                             size="sm"
                             variant="ghost"
                             title={c.enabled ? "停用（写信联想不再带出）" : "启用"}
                             aria-label={c.enabled ? "停用" : "启用"}
                             onClick={() => setEnabled.mutate({ id: c.id, enabled: !c.enabled })}
-                            className={cn(c.enabled ? "text-fg-2" : "text-accent")}
+                            className={cn("w-7 px-0", c.enabled ? "text-fg-2" : "text-accent")}
                           >
                             <Power className="h-3.5 w-3.5" />
                           </Button>
-                          <Button size="sm" variant="ghost" title="写信" aria-label="写信" onClick={() => openCompose({ to: [{ name: c.name, email: c.email }] })}>
+                          <Button size="sm" variant="ghost" title="写信" aria-label="写信" onClick={() => openCompose({ to: [{ name: c.name, email: c.email }] })} className="w-7 px-0">
                             <PenLine className="h-3.5 w-3.5" />
                           </Button>
-                          <Button size="sm" variant="ghost" title="编辑" aria-label="编辑" onClick={() => setEditing(c)}>
+                          <Button size="sm" variant="ghost" title="编辑" aria-label="编辑" onClick={() => setEditing(c)} className="w-7 px-0">
                             <Pencil className="h-3.5 w-3.5" />
                           </Button>
-                          <Button size="sm" variant="danger" title="删除" aria-label="删除" onClick={() => void remove(c)}>
+                          <Button size="sm" variant="danger" title="删除" aria-label="删除" onClick={() => void remove(c)} className="w-7 px-0">
                             <Trash className="h-3.5 w-3.5" />
                           </Button>
                         </div>
