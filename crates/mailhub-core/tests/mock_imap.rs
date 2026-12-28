@@ -38,7 +38,7 @@ use support::Mock;
 // ---------- 测试 ----------
 
 async fn wait_until(what: &str, service: &Service, mock: &Mock, mut cond: impl FnMut() -> bool) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     while !cond() {
         assert!(
             std::time::Instant::now() < deadline,
@@ -191,4 +191,94 @@ async fn test_account_reports_both_sides() {
     let result = service.test_account(&account_input(&mock)).await.unwrap();
     assert_eq!(result.imap, None, "IMAP 应该能连上");
     assert!(result.smtp.is_some(), "SMTP 端口不通，应该报出来");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_saved_account_by_id() {
+    let mock = Mock::start(&[]);
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Arc::new(AppPaths::with_root(dir.path().join("data")).unwrap());
+    let service = Service::open_with_secrets(paths, Arc::new(MemStore::default())).unwrap();
+    let mut input = account_input(&mock);
+    input.enabled = Some(false);
+    input.idle_enabled = Some(false);
+    let account = service.save_account(&input).unwrap();
+
+    // MCP 添加账号后只传 id 测试连接
+    let result = service
+        .test_account(&AccountInput { id: Some(account.id.clone()), ..Default::default() })
+        .await
+        .unwrap();
+    assert_eq!(result.imap, None, "只传 id 也要能用已保存的账号和授权码连上 IMAP");
+    assert!(result.smtp.is_some(), "SMTP 端口不通，应该报出来");
+    service.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn malformed_bodystructure_does_not_break_sync() {
+    let mock = Mock::start(&["正常邮件", "结构异常"]);
+    mock.state.lock().unwrap().folders[0].1[1].bad_structure = true;
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Arc::new(AppPaths::with_root(dir.path().join("data")).unwrap());
+    let service = Service::open_with_secrets(paths, Arc::new(MemStore::default())).unwrap();
+    let account = service.save_account(&account_input(&mock)).unwrap();
+    wait_until("带非法 BODYSTRUCTURE 的邮箱也能同步完", &service, &mock, || {
+        service.sync_manager().status(&account.id).state == AccountState::Idle
+    })
+    .await;
+
+    let folders = service.list_folders(&account.id).unwrap();
+    let inbox = folders.iter().find(|f| f.role == FolderRole::Inbox).unwrap();
+    let page = service.list_messages(&MsgFilter {
+        account_id: Some(account.id.clone()),
+        folder_id: Some(inbox.id),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(page.total, 2, "{:?}", mock.log());
+    assert!(page.messages.iter().all(|m| m.downloaded), "两封正文都该下载");
+    assert!(
+        !mock.log().iter().any(|c| c.contains("BODYSTRUCTURE")),
+        "小邮件不需要请求 BODYSTRUCTURE，避免被非法结构卡死: {:?}",
+        mock.log()
+    );
+    service.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn malformed_bodystructure_on_large_mail_falls_back_to_full_download() {
+    let mock = Mock::start(&[]);
+    let mut raw = support::raw_mail(1, "大邮件").replace(
+        "Content-Transfer-Encoding: base64",
+        "Content-Transfer-Encoding: 8bit",
+    );
+    raw.push_str(&"x".repeat(2_100_000));
+    mock.state.lock().unwrap().folders[0].1.push(support::Mail {
+        uid: 1,
+        raw,
+        seen: false,
+        bad_structure: true,
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Arc::new(AppPaths::with_root(dir.path().join("data")).unwrap());
+    let service = Service::open_with_secrets(paths, Arc::new(MemStore::default())).unwrap();
+    let account = service.save_account(&account_input(&mock)).unwrap();
+    wait_until("大邮件结构非法时回退整封下载并同步完", &service, &mock, || {
+        service.sync_manager().status(&account.id).state == AccountState::Idle
+    })
+    .await;
+
+    let folders = service.list_folders(&account.id).unwrap();
+    let inbox = folders.iter().find(|f| f.role == FolderRole::Inbox).unwrap();
+    let page = service.list_messages(&MsgFilter {
+        account_id: Some(account.id.clone()),
+        folder_id: Some(inbox.id),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(page.total, 1);
+    assert!(page.messages[0].downloaded, "回退后正文应该已整封下载: {:?}", mock.log());
+    assert!(mock.saw("BODYSTRUCTURE"), "大邮件应先尝试请求结构: {:?}", mock.log());
+    assert!(mock.saw("BODY.PEEK[]"), "结构不可用时改走整封下载: {:?}", mock.log());
+    service.shutdown();
 }

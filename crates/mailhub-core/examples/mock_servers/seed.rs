@@ -59,6 +59,7 @@ fn make(uid: u32, at: DateTime<Local>, i: u32) -> Mail {
         uid,
         raw: build(name, email, subject, body, at, uid, i % 3 == 0, i % 6 == 0),
         seen: i % 3 == 2,
+        bad_structure: false,
     }
 }
 

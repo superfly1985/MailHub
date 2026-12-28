@@ -449,8 +449,32 @@ impl Service {
         )
     }
 
-    /// 设置页"测试连接"：IMAP 和 SMTP 各试各的，各报各的结果
+    /// 设置页"测试连接"：IMAP 和 SMTP 各试各的，各报各的结果。
+    /// 也允许只传已保存账号的 id（MCP 添加账号后就是这么调的），其余配置从库里补全。
     pub async fn test_account(&self, input: &AccountInput) -> Result<AccountTestResult> {
+        let resolved;
+        let input = if input.email.trim().is_empty() {
+            let id = input
+                .id
+                .as_deref()
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| Error::config("邮箱地址不完整"))?;
+            let saved = self.ctx.store.get_account(id)?;
+            resolved = AccountInput {
+                id: Some(saved.id),
+                email: saved.email,
+                display_name: saved.display_name,
+                label: saved.label,
+                provider: saved.provider,
+                imap: Some(saved.imap),
+                smtp: Some(saved.smtp),
+                tls_mode: Some(saved.tls_mode),
+                ..Default::default()
+            };
+            &resolved
+        } else {
+            input
+        };
         let account = self.compose_account(input)?;
         let password = match input
             .auth_code

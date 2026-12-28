@@ -1080,6 +1080,41 @@ fn attachments_new(atts: &[mime::AttachmentData]) -> Vec<NewAttachment> {
         .collect()
 }
 
+fn is_structure_parse_error(e: &Error) -> bool {
+    matches!(e, Error::Protocol(msg) if msg.contains("无法解析"))
+}
+
+/// 只给大邮件补 BODYSTRUCTURE（小邮件反正整封下载）。个别邮件的结构不合法时，
+/// 关掉 BODYSTRUCTURE，重连后大邮件退化为整封下载，不再反复卡死连接。
+fn attach_structures(w: &mut Worker, headers: &mut [RawHeaders]) -> Result<()> {
+    if !w.conn.structure_ok {
+        return Ok(());
+    }
+    let uids: Vec<u32> = headers
+        .iter()
+        .filter(|h| h.size > FULL_LIMIT && h.parts.is_empty())
+        .map(|h| h.uid)
+        .collect();
+    if uids.is_empty() {
+        return Ok(());
+    }
+    match w.conn.fetch_structures(&uids) {
+        Ok(list) => {
+            for (uid, parts) in list {
+                if let Some(h) = headers.iter_mut().find(|h| h.uid == uid) {
+                    h.parts = parts;
+                }
+            }
+            Ok(())
+        }
+        Err(e) if is_structure_parse_error(&e) => {
+            w.conn.structure_ok = false;
+            Err(Error::network("服务器响应无法解析，重连"))
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// 取一批 UID 的邮件头入库。`bodies` 决定哪些新邮件顺带下载正文。
 fn fetch_and_store(
     w: &mut Worker,
@@ -1100,15 +1135,8 @@ fn fetch_and_store(
     let learn_contacts = !matches!(f.role, FolderRole::Sent | FolderRole::Drafts | FolderRole::Trash);
     for (ci, chunk) in uids.chunks(imap::UID_CHUNK).enumerate() {
         let base = ci * imap::UID_CHUNK;
-        let headers = match w.conn.fetch_headers(chunk) {
-            Ok(h) => h,
-            Err(Error::Protocol(msg)) if msg.contains("无法解析") && w.conn.structure_ok => {
-                // 个别服务器的 BODYSTRUCTURE 不规范：这条连接作废，重连后不再要 BODYSTRUCTURE
-                w.conn.structure_ok = false;
-                return Err(Error::network("服务器响应无法解析，重连"));
-            }
-            Err(e) => return Err(e),
-        };
+        let mut headers = w.conn.fetch_headers(chunk)?;
+        attach_structures(w, &mut headers)?;
         let mut fresh = Vec::new();
         for (k, h) in headers.into_iter().enumerate() {
             let header = mime::parse_header_block(&h.header);
@@ -1162,8 +1190,23 @@ fn download_bodies(w: &mut Worker, ctx: &Arc<Ctx>, account: &Account, items: &[(
         }
     }
     for (id, h) in items.iter().filter(|it| it.1.size > FULL_LIMIT) {
-        store_text_only(w, ctx, *id, h)?;
-        let _ = id;
+        if w.conn.structure_ok && !h.parts.is_empty() {
+            store_text_only(w, ctx, *id, h)?;
+        } else {
+            fetch_one_full(w, ctx, account, *id, h.uid)?;
+        }
+    }
+    Ok(())
+}
+
+/// 没拿到可用 BODYSTRUCTURE 的大邮件只能整封取；一次一封，避免单条响应过大。
+fn fetch_one_full(w: &mut Worker, ctx: &Arc<Ctx>, account: &Account, id: i64, uid: u32) -> Result<()> {
+    let fetched = w.conn.fetch_full(&[uid])?;
+    match fetched.iter().find(|r| r.uid == uid) {
+        Some(raw) => store_or_mark(ctx, account, id, &raw.raw),
+        None => {
+            let _ = ctx.store.set_body(id, "", "", true, None, &[]);
+        }
     }
     Ok(())
 }
@@ -1242,8 +1285,7 @@ fn download_missing(w: &mut Worker, account: &Account, ctx: &Arc<Ctx>, f: &Folde
     let mut large = Vec::new();
     for (id, uid) in pending {
         let size = ctx.store.get_summary(id).map(|s| s.size).unwrap_or(0);
-        // 没有可靠的 BODYSTRUCTURE 就没法只取正文，只能整封下
-        if size <= FULL_LIMIT as i64 || !w.conn.structure_ok {
+        if size <= FULL_LIMIT as i64 {
             small.push((id, uid));
         } else {
             large.push((id, uid));
@@ -1263,10 +1305,11 @@ fn download_missing(w: &mut Worker, account: &Account, ctx: &Arc<Ctx>, f: &Folde
     }
     if !large.is_empty() {
         let uids: Vec<u32> = large.iter().map(|it| it.1).collect();
-        let headers = w.conn.fetch_headers(&uids)?;
+        let mut headers = w.conn.fetch_headers(&uids)?;
+        attach_structures(w, &mut headers)?;
         for (id, uid) in &large {
             match headers.iter().find(|h| h.uid == *uid) {
-                Some(h) => {
+                Some(h) if w.conn.structure_ok && !h.parts.is_empty() => {
                     if let Err(e) = store_text_only(w, ctx, *id, h) {
                         if fatal(&e) {
                             return Err(e);
@@ -1275,6 +1318,7 @@ fn download_missing(w: &mut Worker, account: &Account, ctx: &Arc<Ctx>, f: &Folde
                         let _ = ctx.store.set_body(*id, "", "", true, None, &[]);
                     }
                 }
+                Some(_) => fetch_one_full(w, ctx, account, *id, *uid)?,
                 None => {
                     let _ = ctx.store.set_body(*id, "", "", true, None, &[]);
                 }

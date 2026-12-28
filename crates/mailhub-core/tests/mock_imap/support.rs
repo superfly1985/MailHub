@@ -13,6 +13,8 @@ pub struct Mail {
     pub uid: u32,
     pub raw: String,
     pub seen: bool,
+    /// 模拟 QQ 等服务器对个别邮件返回非法的 `BODYSTRUCTURE (NIL NIL ...)`
+    pub bad_structure: bool,
 }
 
 #[derive(Default)]
@@ -63,6 +65,7 @@ impl Mock {
                 uid: i as u32 + 1,
                 raw: raw_mail(i as u32 + 1, s),
                 seen: false,
+                bad_structure: false,
             })
             .collect();
         let state = Arc::new(Mutex::new(State {
@@ -235,16 +238,36 @@ fn serve(stream: TcpStream, mock: Arc<Mock>) {
                     };
                     let flags = State::flags(mail);
                     let raw = &mail.raw;
-                    resp.push_str(&if items.contains("BODY[]") || items.contains("BODY.PEEK[]") {
+                    let wants_body = items.contains("BODY[]") || items.contains("BODY.PEEK[]");
+                    let wants_bs = items.contains("BODYSTRUCTURE");
+                    let wants_headers = items.contains("HEADER.FIELDS");
+                    let structure = if mail.bad_structure {
+                        "(NIL NIL (\"CHARSET\" \"GB2312\") NIL NIL NIL 0 NIL NIL NIL)".to_string()
+                    } else {
+                        "(\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"BASE64\" 40 1 NIL NIL NIL NIL)".to_string()
+                    };
+                    resp.push_str(&if wants_body {
                         format!("* {uid} FETCH (UID {uid} FLAGS ({flags}) BODY[] {{{}}}\r\n{})\r\n", raw.len(), raw)
-                    } else if items.contains("BODYSTRUCTURE") {
+                    } else if wants_bs && wants_headers {
                         let end = raw.find("\r\n\r\n").unwrap_or(raw.len());
                         let header = &raw[..end + 2];
                         format!(
                             "* {uid} FETCH (UID {uid} FLAGS ({flags}) INTERNALDATE \"26-Dec-2026 10:00:00 +0800\" \
-                             RFC822.SIZE {} BODYSTRUCTURE (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \
-                             \"BASE64\" 40 1 NIL NIL NIL NIL) \
+                             RFC822.SIZE {} BODYSTRUCTURE {} \
                              BODY[HEADER.FIELDS (DATE FROM SUBJECT)] {{{}}}\r\n{})\r\n",
+                            raw.len(),
+                            structure,
+                            header.len(),
+                            header
+                        )
+                    } else if wants_bs {
+                        format!("* {uid} FETCH (UID {uid} BODYSTRUCTURE {structure})\r\n")
+                    } else if wants_headers {
+                        let end = raw.find("\r\n\r\n").unwrap_or(raw.len());
+                        let header = &raw[..end + 2];
+                        format!(
+                            "* {uid} FETCH (UID {uid} FLAGS ({flags}) INTERNALDATE \"26-Dec-2026 10:00:00 +0800\" \
+                             RFC822.SIZE {} BODY[HEADER.FIELDS (DATE FROM SUBJECT)] {{{}}}\r\n{})\r\n",
                             raw.len(),
                             header.len(),
                             header
@@ -304,7 +327,7 @@ fn serve(stream: TcpStream, mock: Arc<Mock>) {
                 if let Some(pos) = st.folders[selected].1.iter().position(|m| m.uid == *old) {
                     let mut mail = st.folders[selected].1.remove(pos);
                     if upper.starts_with("UID COPY") {
-                        let copy = Mail { uid: *new, raw: mail.raw.clone(), seen: mail.seen };
+                        let copy = Mail { uid: *new, raw: mail.raw.clone(), seen: mail.seen, bad_structure: mail.bad_structure };
                         st.folders[dest].1.push(copy);
                     } else {
                         mail.uid = *new;
@@ -336,6 +359,7 @@ fn serve(stream: TcpStream, mock: Arc<Mock>) {
                         uid,
                         raw: String::from_utf8_lossy(&raw).into_owned(),
                         seen: true,
+                        bad_structure: false,
                     });
                     drop(st);
                     ok(&mut w, "[APPENDUID 1 1] APPEND completed");
@@ -370,7 +394,7 @@ fn serve(stream: TcpStream, mock: Arc<Mock>) {
                         let mut st = mock.state.lock().unwrap();
                         let inbox = &mut st.folders[0].1;
                         let uid = State::next_uid(inbox);
-                        inbox.push(Mail { uid, raw: raw_mail(uid, "新到的邮件"), seen: false });
+                        inbox.push(Mail { uid, raw: raw_mail(uid, "新到的邮件"), seen: false, bad_structure: false });
                         inbox.len()
                     };
                     if selected == 0 {

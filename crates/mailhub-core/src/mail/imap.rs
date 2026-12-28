@@ -316,22 +316,16 @@ impl ImapConn {
         Ok(v)
     }
 
+    /// 只取邮件头。BODYSTRUCTURE 不放在同一条 FETCH 里：个别邮件（QQ 上见过
+    /// `BODYSTRUCTURE (NIL NIL ...)`）结构不合法，会让整条响应解析失败、连接作废。
     pub fn fetch_headers(&mut self, uids: &[u32]) -> Result<Vec<RawHeaders>> {
         let mut out = Vec::with_capacity(uids.len());
         for chunk in uids.chunks(UID_CHUNK) {
             let set = uid_set(chunk);
-            let query = if self.structure_ok {
-                format!("(UID FLAGS INTERNALDATE RFC822.SIZE BODYSTRUCTURE {HEADER_QUERY})")
-            } else {
-                format!("(UID FLAGS INTERNALDATE RFC822.SIZE {HEADER_QUERY})")
-            };
+            let query = format!("(UID FLAGS INTERNALDATE RFC822.SIZE {HEADER_QUERY})");
             let fetches = self.session.uid_fetch(&set, query.as_str()).map_err(map_err)?;
             for f in fetches.iter() {
                 let Some(uid) = f.uid else { continue };
-                let parts = match f.bodystructure() {
-                    Some(bs) => parts_from_structure(bs),
-                    None => Vec::new(),
-                };
                 out.push(RawHeaders {
                     uid,
                     flags: flag_strings(f.flags()),
@@ -341,8 +335,25 @@ impl ImapConn {
                         .unwrap_or(crate::db::now()),
                     size: f.size.unwrap_or(0),
                     header: f.header().unwrap_or(&[]).to_vec(),
-                    parts,
+                    parts: Vec::new(),
                 });
+            }
+        }
+        Ok(out)
+    }
+
+    /// 只取 BODYSTRUCTURE（大邮件用来避开附件）。按需单独请求，坏结构不会拖垮整批邮件头。
+    pub fn fetch_structures(&mut self, uids: &[u32]) -> Result<Vec<(u32, Vec<PartInfo>)>> {
+        let mut out = Vec::new();
+        for chunk in uids.chunks(UID_CHUNK) {
+            let fetches = self
+                .session
+                .uid_fetch(uid_set(chunk), "(UID BODYSTRUCTURE)")
+                .map_err(map_err)?;
+            for f in fetches.iter() {
+                if let (Some(uid), Some(bs)) = (f.uid, f.bodystructure()) {
+                    out.push((uid, parts_from_structure(bs)));
+                }
             }
         }
         Ok(out)
@@ -724,7 +735,6 @@ pub fn map_err(e: imap::Error) -> Error {
     match e {
         imap::Error::No(n) => classify_no(&n.information),
         imap::Error::Bad(b) => Error::protocol(format!("服务器拒绝命令: {}", b.information)),
-        imap::Error::Bye(b) => Error::network(format!("服务器断开连接: {}", b.information)),
         imap::Error::Io(io) => {
             let kind = io.kind();
             Error::network(format!("网络错误: {io} ({kind:?})"))
@@ -732,6 +742,12 @@ pub fn map_err(e: imap::Error) -> Error {
         imap::Error::ConnectionLost => Error::network("连接已断开"),
         imap::Error::Tls(e) => Error::cert(format!("TLS 错误: {e}")),
         imap::Error::TlsHandshake(h) => Error::cert(format!("TLS 握手失败: {h}")),
+        // imap 库遇到无法解析的未标记响应（例如非法的 BODYSTRUCTURE）会伪装成
+        // 不带说明的 BYE；真正的 * BYE 会继续读到连接关闭，报的是 ConnectionLost。
+        imap::Error::Bye(b) if b.code.is_none() && b.information == "no explanation given" => {
+            Error::protocol("无法解析服务器响应: 服务器返回了无法识别的邮件数据")
+        }
+        imap::Error::Bye(b) => Error::network(format!("服务器断开连接: {}", b.information)),
         imap::Error::Parse(p) => Error::protocol(format!("无法解析服务器响应: {p}")),
         other => Error::protocol(other.to_string()),
     }
