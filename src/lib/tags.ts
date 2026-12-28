@@ -25,14 +25,14 @@ const TAG_COLORS = [
 
 /** 浅一档的标签底色：筛选片未选中态用，选中/未选中靠深浅区分（2026-12-28 用户定的规则） */
 const TAG_COLORS_SOFT = [
-  "bg-amber-50 text-amber-700 dark:bg-amber-400/10 dark:text-amber-200/70",
-  "bg-sky-50 text-sky-700 dark:bg-sky-400/10 dark:text-sky-200/70",
-  "bg-emerald-50 text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-200/70",
-  "bg-rose-50 text-rose-700 dark:bg-rose-400/10 dark:text-rose-200/70",
-  "bg-violet-50 text-violet-700 dark:bg-violet-400/10 dark:text-violet-200/70",
-  "bg-cyan-50 text-cyan-700 dark:bg-cyan-400/10 dark:text-cyan-200/70",
-  "bg-orange-50 text-orange-700 dark:bg-orange-400/10 dark:text-orange-200/70",
-  "bg-fuchsia-50 text-fuchsia-700 dark:bg-fuchsia-400/10 dark:text-fuchsia-200/70",
+  "bg-amber-500/8 text-amber-600/80 dark:bg-amber-400/[0.06] dark:text-amber-200/60",
+  "bg-sky-500/8 text-sky-600/80 dark:bg-sky-400/[0.06] dark:text-sky-200/60",
+  "bg-emerald-500/8 text-emerald-600/80 dark:bg-emerald-400/[0.06] dark:text-emerald-200/60",
+  "bg-rose-500/8 text-rose-600/80 dark:bg-rose-400/[0.06] dark:text-rose-200/60",
+  "bg-violet-500/8 text-violet-600/80 dark:bg-violet-400/[0.06] dark:text-violet-200/60",
+  "bg-cyan-500/8 text-cyan-600/80 dark:bg-cyan-400/[0.06] dark:text-cyan-200/60",
+  "bg-orange-500/8 text-orange-600/80 dark:bg-orange-400/[0.06] dark:text-orange-200/60",
+  "bg-fuchsia-500/8 text-fuchsia-600/80 dark:bg-fuchsia-400/[0.06] dark:text-fuchsia-200/60",
 ];
 
 /** 和 tagColor 同哈希同顺序的浅色版 */
