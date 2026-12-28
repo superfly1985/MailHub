@@ -23,6 +23,27 @@ const TAG_COLORS = [
   "bg-fuchsia-100 text-fuchsia-800 dark:bg-fuchsia-400/15 dark:text-fuchsia-300",
 ];
 
+/** 浅一档的标签底色：筛选片未选中态用，选中/未选中靠深浅区分（2026-12-28 用户定的规则） */
+const TAG_COLORS_SOFT = [
+  "bg-amber-50 text-amber-700 dark:bg-amber-400/10 dark:text-amber-200/70",
+  "bg-sky-50 text-sky-700 dark:bg-sky-400/10 dark:text-sky-200/70",
+  "bg-emerald-50 text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-200/70",
+  "bg-rose-50 text-rose-700 dark:bg-rose-400/10 dark:text-rose-200/70",
+  "bg-violet-50 text-violet-700 dark:bg-violet-400/10 dark:text-violet-200/70",
+  "bg-cyan-50 text-cyan-700 dark:bg-cyan-400/10 dark:text-cyan-200/70",
+  "bg-orange-50 text-orange-700 dark:bg-orange-400/10 dark:text-orange-200/70",
+  "bg-fuchsia-50 text-fuchsia-700 dark:bg-fuchsia-400/10 dark:text-fuchsia-200/70",
+];
+
+/** 和 tagColor 同哈希同顺序的浅色版 */
+export function tagColorSoft(tag: string): string {
+  const t = tag.trim();
+  if (!t) return "bg-surface text-fg-3";
+  let h = 0;
+  for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0;
+  return TAG_COLORS_SOFT[Math.abs(h) % TAG_COLORS_SOFT.length];
+}
+
 export function tagColor(tag: string): string {
   const t = tag.trim();
   if (!t) return "bg-surface-2 text-fg-3";

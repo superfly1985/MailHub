@@ -23,7 +23,7 @@ import {
   useSaveGroup,
   useSetContactEnabled,
 } from "../lib/queries";
-import { tagColor, tagDot, tagOptions } from "../lib/tags";
+import { tagColor, tagColorSoft, tagDot, tagOptions } from "../lib/tags";
 import { toastError, useUi } from "../lib/store";
 import type { Contact, GroupMember, MailGroup, MailGroupInput } from "../lib/types";
 
@@ -178,16 +178,17 @@ export function Contacts() {
                   type="button"
                   onClick={() => setTag(t.key)}
                   className={cn(
-                    // 和工具栏按钮同款形态（h-7 圆角描边），只有底色随选中/标签身份变化
-                    "inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-md border border-line px-2.5 text-[0.929rem] font-medium transition-colors",
+                    // 按钮本身就是标签色：未选中浅一档、选中深一档，靠深浅区分，不靠色点
+                    "inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-md border border-line px-2.5 text-[0.929rem] font-medium transition-colors hover:brightness-[0.97] dark:hover:brightness-110",
                     tag === t.key
                       ? t.key
                         ? tagColor(t.key)
                         : "bg-accent-soft text-accent-fg"
-                      : "bg-surface text-fg-2 hover:bg-surface-2 hover:text-fg",
+                      : t.key
+                        ? tagColorSoft(t.key)
+                        : "bg-surface text-fg-2 hover:bg-surface-2",
                   )}
                 >
-                  {t.key && <span className={cn("mr-1.5 h-2 w-2 shrink-0 rounded-full", tagDot(t.key))} aria-hidden />}
                   {t.label}
                 </button>
               ))}
