@@ -2505,7 +2505,7 @@ dependencies = [
 
 [[package]]
 name = "mailhub-app"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64 0.22.1",
  "image",
@@ -2527,7 +2527,7 @@ dependencies = [
 
 [[package]]
 name = "mailhub-backupd"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "axum",
  "bcrypt",
@@ -2544,7 +2544,7 @@ dependencies = [
 
 [[package]]
 name = "mailhub-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aes-gcm",
  "axum",
@@ -2576,7 +2576,7 @@ dependencies = [
 
 [[package]]
 name = "mailhub-mcp"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "chrono",
  "dirs 6.0.0",
@@ -2593,7 +2593,7 @@ dependencies = [
 
 [[package]]
 name = "mailhub-onboard"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "reqwest 0.12.28",
  "serde",
