@@ -2,7 +2,9 @@
 
 把 MailHub 的本地 MCP 服务（`mailhub-mcp.exe`）接到 WorkBuddy，让 AI 助手直接列邮件、搜邮件、读信、发信、管联系人和邮件组。
 
-2026-12-27 在 WorkBuddy 5.13.2（Windows）上实际跑通，记录如下。
+2026-12-27 在 WorkBuddy 5.13.2（Windows）上实际跑通（当天首验 0.4.1，晚 23:23 用 0.5.6 复测仍通），记录如下。
+
+> 在线版文档可能有缓存：以重新请求的 <https://mailhub-backup.meta-qa.cn/docs> 与 <https://mailhub-backup.meta-qa.cn/downloads/latest.json> 为准。
 
 ## 先说结论
 
@@ -55,6 +57,23 @@ MailHub 本体没开也能用：第一次调用工具时 `mailhub-mcp.exe` 会�
 
 能返回账号、文件夹、未读数就说明通了。工具列表里出现 `mail_*` 系列即成功。
 
+## 一键接入程序（0.5.5+，可选）
+
+MailHub 从 0.5.5 起自带 `bin\mailhub-onboard.exe`，能直接写 WorkBuddy 的 `~/.workbuddy/mcp.json` 并安装 Skill，省掉手写配置。要求 WorkBuddy 已安装并至少启动/登录过一次；写入前先 `--dry-run` 看要改什么，确认后再 `--confirm`：
+
+```powershell
+$onboard = "$env:LOCALAPPDATA\MailHub\bin\mailhub-onboard.exe"
+& $onboard check
+& $onboard agents
+& $onboard install-and-configure workbuddy --dry-run
+& $onboard install-and-configure workbuddy --confirm
+& $onboard verify workbuddy --live
+```
+
+`verify --live` 只验证配置和 MCP 协议层，不代表当前会话已加载工具；之后仍要完成「托盘退出重启 → 面板点信任 → 新建会话」这三步（同上面的步骤 3、4）。
+
+**注意**：WorkBuddy 的 `mcp.json` 默认可能是空数组 `[]`，不是 `{}`，手改时要换成对象；一键接入程序会处理这个问题。卸载/移除用 `remove workbuddy --dry-run` → `remove workbuddy --confirm`。
+
 ## 排查：面板里看不到 mailhub
 
 2026-12-27 实际踩到一次：`mcp.json` 写对了、`mailhub-mcp.exe` 也能跑，但面板"我的 MCP"里只有插件自带的 `computer-use`。
@@ -93,7 +112,9 @@ printf '%s\n' \
 | "/c/Users/<用户名>/AppData/Local/MailHub/bin/mailhub-mcp.exe"
 ```
 
-2026-12-27 实测返回：协议版本 `2025-06-18`，服务端 `mailhub-mcp 0.4.1`，13 个工具，与 `docs/MCP.md` 的清单一致。
+2026-12-27 实测返回：协议版本 `2025-06-18`，服务端 `mailhub-mcp 0.5.6`（晚 23:23 复测；当天早些时候 0.4.1 也返回同一份 13 个工具），工具名未变，与 `docs/MCP.md` 的清单一致。
+
+首次调用会尝试在后台拉起 MailHub 主程序并等它就绪，通常几秒，冷启动最多约 60 秒；等不到会提示「请重试」，重试一次即可。首次调用需要本机端口 `41965` 可用。
 
 再调一次只读的 `mail_accounts` 可以验证到主程序的链路（会顺带把 MailHub 拉起来）：
 
@@ -134,10 +155,10 @@ printf '%s\n' \
 
 | 项 | 值 |
 |---|---|
-| 日期 | 2026-12-27 |
+| 日期 | 2026-12-27（23:23 用 0.5.6 复测） |
 | WorkBuddy | 5.13.2（Windows） |
 | 用户级 MCP 配置 | `C:\Users\<用户名>\.workbuddy\mcp.json` |
-| MailHub MCP 服务 | `mailhub-mcp.exe` 0.4.1 |
+| MailHub MCP 服务 | `mailhub-mcp.exe` 0.5.6（首次验证 0.4.1） |
 | MCP 协议版本 | 2025-06-18 |
 | 传输方式 | 本地 stdio |
 | 工具数 | 13 |
