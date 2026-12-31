@@ -89,6 +89,9 @@ pub fn build(m: &Outgoing<'_>) -> Result<Vec<u8>> {
     };
     if !text.is_empty() {
         b = b.text_body(text);
+    } else if html.is_empty() {
+        // 只有附件的邮件也保留一个空的纯文本正文，避免部分客户端把没有正文的 multipart 当成异常
+        b = b.text_body(String::new());
     }
     if !html.is_empty() {
         b = b.html_body(html.to_string());
@@ -205,6 +208,38 @@ mod tests {
         assert_eq!(parsed.attachments.len(), 1);
         assert_eq!(parsed.attachments[0].filename, "报价单.pdf");
         assert_eq!(parsed.attachments[0].data, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn attachment_only_mail_keeps_empty_text_part() {
+        let me = Addr::email_only("a@163.com");
+        let to = vec![Addr::email_only("b@163.com")];
+        let atts = vec![OutgoingAttachment {
+            filename: "方案.pdf".into(),
+            content_type: "application/pdf".into(),
+            data: vec![4, 5, 6],
+            cid: None,
+        }];
+        let raw = build(&Outgoing {
+            from: &me,
+            to: &to,
+            cc: &[],
+            bcc: &[],
+            reply_to: &[],
+            subject: "",
+            html: "",
+            text: "",
+            attachments: &atts,
+            message_id: "m3@163.com",
+            in_reply_to: None,
+            references: &[],
+        })
+        .unwrap();
+        let parsed = crate::mail::mime::parse_full(&raw).unwrap();
+        assert!(parsed.body_text.is_empty());
+        assert_eq!(parsed.attachments.len(), 1);
+        assert_eq!(parsed.attachments[0].filename, "方案.pdf");
+        assert_eq!(parsed.attachments[0].data, vec![4, 5, 6]);
     }
 
     #[test]

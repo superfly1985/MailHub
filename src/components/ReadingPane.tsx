@@ -44,7 +44,7 @@ export function ReadingPane({ back = false }: { back?: boolean }) {
   const { data: d, isPending, isError, error } = useMessage(id);
   return (
     // min-h-0 不能省：缺了它 section 会被正文撑开，滚动容器失去溢出，滚轮滚不动
-    <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-surface">
+    <section className="@container flex min-h-0 min-w-0 flex-1 flex-col bg-surface">
       {back && id !== null && (
         <div className="flex h-10 shrink-0 items-center border-b border-line px-2">
           <Button size="sm" variant="ghost" onClick={() => select(null)}>
@@ -116,14 +116,28 @@ export function FullMessage({ d, active }: { d: MessageDetail; active: boolean }
           <Avatar name={d.from_name} email={d.from_email} size={40} />
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
-              <span className="truncate text-sm font-semibold" title={d.from_email}>
+              <span className="min-w-0 truncate text-sm font-semibold" title={d.from_email}>
                 {d.from_name || d.from_email}
               </span>
-              {d.from_name && <span className="hidden truncate text-[0.929rem] text-fg-3 sm:inline">&lt;{d.from_email}&gt;</span>}
+              {d.from_name && (
+                <span className="hidden min-w-0 truncate text-[0.929rem] text-fg-3 @min-[32rem]:inline">&lt;{d.from_email}&gt;</span>
+              )}
               {d.account_label && <span className="shrink-0 rounded bg-surface-2 px-1.5 text-[0.786rem] text-fg-3">{d.account_label}</span>}
               <span className="ml-auto shrink-0 text-[0.929rem] text-fg-3">{fmtFullDate(d.date)}</span>
             </div>
-            <Recipients d={d} />
+            <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 text-[0.929rem] text-fg-2">
+              {d.from_name && (
+                <>
+                  <span className="hidden min-w-0 truncate @max-[32rem]:inline" title={d.from_email}>
+                    &lt;{d.from_email}&gt;
+                  </span>
+                  <span className="hidden shrink-0 @max-[32rem]:inline" aria-hidden="true">
+                    ·
+                  </span>
+                </>
+              )}
+              <Recipients d={d} />
+            </div>
           </div>
           <IconButton
             label={d.starred ? "取消星标" : "星标"}
@@ -169,21 +183,26 @@ function Recipients({ d }: { d: MessageDetail }) {
   const names = (list: Addr[]) => list.map((a) => (a.name ? `${a.name}<${a.email}>` : a.email)).join("，") || "（无）";
   const brief = d.to.slice(0, 3).map((a) => a.name || a.email).join("、") + (d.to.length > 3 ? ` 等 ${d.to.length} 人` : "");
   return (
-    <div className="mt-0.5 min-w-0 text-[0.929rem] text-fg-2">
+    <>
       {/* truncate：收件人邮箱是没有空格的长串，放任它撑宽会把页面顶出横向滚动 */}
-      <button type="button" onClick={() => setOpen(!open)} className="block max-w-full truncate text-left hover:text-fg" title="展开详情">
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        className="block min-w-0 max-w-full truncate text-left hover:text-fg"
+        title="展开详情"
+      >
         收件人 {open ? "" : brief}
         <ChevronDown className={cn("ml-0.5 inline h-3.5 w-3.5 transition-transform", open && "rotate-180")} />
       </button>
       {open && (
-        <div className="select-text mt-1 space-y-0.5 text-[0.929rem] leading-relaxed">
+        <div className="select-text mt-1 w-full min-w-0 space-y-0.5 text-[0.929rem] leading-relaxed">
           <div>收件人：{names(d.to)}</div>
           {d.cc.length > 0 && <div>抄送：{names(d.cc)}</div>}
           {d.bcc.length > 0 && <div>密送：{names(d.bcc)}</div>}
           <div className="text-fg-3">大小 {fmtSize(d.size)}</div>
         </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -212,18 +231,18 @@ function Toolbar({ d, onReply, onReplyAll, onForward }: { d: MessageDetail; onRe
       aria-label={label}
       className={cn(
         // 窄阅读窗格只留图标，避免中文标签被挤成两行；宽了再展开文字
-        "flex h-8 w-8 shrink-0 items-center justify-center rounded-md px-0 text-[0.929rem] transition-colors hover:bg-surface-2 @min-[680px]:w-auto @min-[680px]:justify-start @min-[680px]:gap-2 @min-[680px]:px-2.5",
+        "flex h-8 w-8 shrink-0 items-center justify-center rounded-md px-0 text-[0.857rem] transition-colors hover:bg-surface-2 @min-[40rem]:w-auto @min-[40rem]:justify-start @min-[40rem]:gap-1 @min-[40rem]:px-1.5",
         danger && "text-danger hover:bg-danger/10",
       )}
     >
       {icon}
-      <span className="hidden whitespace-nowrap @min-[680px]:inline">{label}</span>
+      <span className="hidden whitespace-nowrap @min-[40rem]:inline">{label}</span>
     </button>
   );
 
   return (
     <div className="@container shrink-0 border-y border-line">
-      <div className="flex h-11 items-center gap-0.5 overflow-x-auto overflow-y-hidden px-3">
+      <div className="flex h-11 items-center gap-0 px-2 @min-[40rem]:gap-1">
         {hasFiles && item(<Download className="h-4 w-4" />, "下载附件", () => void downloadAllAttachments(d.attachments))}
         {item(<Reply className="h-4 w-4" />, "回复", onReply)}
         {item(<ReplyAll className="h-4 w-4" />, "全部回复", onReplyAll)}

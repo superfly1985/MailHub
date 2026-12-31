@@ -17,24 +17,29 @@ export function parseAddress(raw: string): Addr | null {
 }
 
 export function AddressInput({
+  id,
   value,
   onChange,
   placeholder,
   autoFocus,
   className,
 }: {
+  id?: string;
   value: Addr[];
   onChange: (v: Addr[]) => void;
   placeholder: string;
   autoFocus?: boolean;
   className?: string;
 }) {
-  const inputId = useId();
+  const generatedId = useId();
+  const inputId = id ?? generatedId;
+  const listId = `${inputId}-list`;
   const [text, setText] = useState("");
   const [typing, setTyping] = useState(false);
   const [active, setActive] = useState(0);
   const { data: suggestions } = useSuggestions(text);
   const list = typing && text.trim() ? (suggestions ?? []).filter((c) => !value.some((v) => v.email === c.email)) : [];
+  const activeIndex = Math.min(active, Math.max(0, list.length - 1));
 
   const commit = (raw: string) => {
     const addr = parseAddress(raw);
@@ -59,7 +64,8 @@ export function AddressInput({
       }
       if (e.key === "Enter" || e.key === "Tab") {
         e.preventDefault();
-        const c = list[active];
+        const c = list[activeIndex];
+        if (!c) return;
         onChange([...value, { name: c.name, email: c.email }]);
         setText("");
         setTyping(false);
@@ -108,6 +114,13 @@ export function AddressInput({
           id={inputId}
           value={text}
           autoFocus={autoFocus}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={list.length > 0}
+          aria-controls={list.length > 0 ? listId : undefined}
+          aria-activedescendant={list.length > 0 ? `${listId}-${activeIndex}` : undefined}
+          aria-haspopup="listbox"
+          autoComplete="off"
           spellCheck={false}
           placeholder={value.length ? "" : placeholder}
           onChange={(e) => {
@@ -127,19 +140,28 @@ export function AddressInput({
         />
       </div>
       {list.length > 0 && (
-        <div className="animate-rise absolute z-30 mt-1 max-h-64 w-full overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-lg">
+        <div
+          id={listId}
+          role="listbox"
+          aria-label="联系人建议"
+          className="animate-rise absolute z-30 mt-1 max-h-64 w-full overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-lg"
+        >
           {list.map((c, i) => (
             <button
               key={c.id}
+              id={`${listId}-${i}`}
               type="button"
+              role="option"
+              aria-selected={i === activeIndex}
               onMouseDown={(e) => e.preventDefault()}
+              onMouseEnter={() => setActive(i)}
               onClick={() => {
                 onChange([...value, { name: c.name, email: c.email }]);
                 setText("");
                 setTyping(false);
               }}
               className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[0.929rem] ${
-                i === active ? "bg-accent-soft" : "hover:bg-surface-2"
+                i === activeIndex ? "bg-accent-soft" : "hover:bg-surface-2"
               }`}
             >
               <span className="truncate font-medium">{c.name || c.email}</span>

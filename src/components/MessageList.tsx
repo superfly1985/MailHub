@@ -18,13 +18,14 @@ import {
   Search,
   Star,
   Trash,
+  X,
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { Avatar } from "./Avatar";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
-import { Button, Checkbox, EmptyState, Spinner } from "./ui";
+import { Button, Checkbox, EmptyState, IconButton, Spinner } from "./ui";
 import { cn } from "../lib/cn";
 import { folderDisplayName, fmtDate, fmtRelative } from "../lib/format";
 import { tagColor } from "../lib/tags";
@@ -66,7 +67,7 @@ export function MessageList() {
   const selection = useUi((s) => s.selection);
   return (
     // min-h-0 不能省：否则 section 的自动最小高度会撑到列表全部内容，容器失去溢出，滚轮滚不动
-    <section className="flex min-h-0 min-w-0 flex-1 flex-col border-r border-line bg-surface">
+    <section className="@container flex min-h-0 min-w-0 flex-1 flex-col border-r border-line bg-surface">
       <ListHeader />
       <BulkActions />
       {selection.drafts ? <DraftList /> : <MessageRows />}
@@ -137,7 +138,7 @@ function ListHeader() {
           <RefreshCw className={cn("h-4 w-4", syncing && "animate-spin-slow")} />
         </Button>
       </div>
-      <div className="flex h-11 items-center gap-2 px-3">
+      <div className="flex flex-col gap-1.5 px-3 py-2 @min-[24rem]:h-11 @min-[24rem]:flex-row @min-[24rem]:items-center @min-[24rem]:gap-2 @min-[24rem]:py-0">
         <div className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md bg-surface-2 px-2.5 focus-within:ring-2 focus-within:ring-accent/30">
           <Search className="h-3.5 w-3.5 shrink-0 text-fg-3" />
           <input
@@ -154,7 +155,7 @@ function ListHeader() {
             </button>
           )}
         </div>
-        <div className="flex shrink-0 rounded-md bg-surface-2 p-0.5">
+        <div className="flex shrink-0 self-start rounded-md bg-surface-2 p-0.5 @min-[24rem]:self-auto">
           {FILTERS.map((f) => (
             <button
               key={f.key}
@@ -183,9 +184,9 @@ function BulkActions() {
   const { setFlags, remove, move, setLocalFolders } = useMailActions();
   const [busy, setBusy] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
-  const [localMenu, setLocalMenu] = useState<"add" | "remove" | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
-  const localMenuRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLDivElement>(null);
 
   const selected = useMemo(
     () => (data?.messages ?? []).filter((m) => selectedIds.has(m.id)),
@@ -198,19 +199,19 @@ function BulkActions() {
 
   useEffect(() => {
     setMoveOpen(false);
-    setLocalMenu(null);
+    setMoreOpen(false);
   }, [selectedIds]);
 
   useEffect(() => {
-    if (!moveOpen && !localMenu) return;
+    if (!moveOpen && !moreOpen) return;
     const onDown = (e: MouseEvent) => {
       if (!menuRef.current?.contains(e.target as Node)) setMoveOpen(false);
-      if (!localMenuRef.current?.contains(e.target as Node)) setLocalMenu(null);
+      if (!moreRef.current?.contains(e.target as Node)) setMoreOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.isComposing) {
         setMoveOpen(false);
-        setLocalMenu(null);
+        setMoreOpen(false);
       }
     };
     document.addEventListener("mousedown", onDown);
@@ -219,7 +220,7 @@ function BulkActions() {
       document.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [moveOpen, localMenu]);
+  }, [moveOpen, moreOpen]);
 
   if (selectedIds.size === 0 || selected.length === 0) return null;
 
@@ -233,7 +234,9 @@ function BulkActions() {
     }
   };
   const actionClass =
-    "inline-flex h-7 shrink-0 items-center rounded-md px-2 text-xs transition-colors hover:bg-surface-2 disabled:pointer-events-none disabled:opacity-45";
+    "inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-md px-1 text-xs transition-colors hover:bg-surface-2 disabled:pointer-events-none disabled:opacity-45 @min-[23rem]:px-2";
+  const menuItemClass =
+    "flex h-8 w-full items-center rounded-md px-2.5 text-left text-[0.929rem] hover:bg-surface-2 disabled:opacity-45";
   const moveTitle =
     accountIds.length > 1 ? "所选邮件属于不同账号，不能一起移动" : "移动到服务器文件夹";
   const deleteSelected = async () => {
@@ -249,19 +252,19 @@ function BulkActions() {
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-1 border-b border-line bg-accent-soft/60 px-3 py-1.5" role="toolbar" aria-label="批量操作">
-      <span className="mr-1 shrink-0 text-xs font-medium tabular-nums text-accent-fg">已选 {selected.length} 封</span>
+    <div
+      className="flex items-center gap-0.5 border-b border-line bg-accent-soft/60 px-2 py-1.5 @min-[23rem]:gap-1 @min-[23rem]:px-3"
+      role="toolbar"
+      aria-label="批量操作"
+    >
+      <span className="mr-0.5 shrink-0 whitespace-nowrap text-xs font-medium tabular-nums text-accent-fg">
+        已选 {selected.length} 封
+      </span>
       <button type="button" disabled={busy} className={actionClass} onClick={() => void run(() => setFlags(ids, { unread: false }))}>
         标为已读
       </button>
       <button type="button" disabled={busy} className={actionClass} onClick={() => void run(() => setFlags(ids, { unread: true }))}>
         标为未读
-      </button>
-      <button type="button" disabled={busy} className={actionClass} onClick={() => void run(() => setFlags(ids, { starred: true }))}>
-        星标
-      </button>
-      <button type="button" disabled={busy} className={actionClass} onClick={() => void run(() => setFlags(ids, { starred: false }))}>
-        取消星标
       </button>
       <div className="relative shrink-0" ref={menuRef}>
         <button
@@ -271,7 +274,7 @@ function BulkActions() {
           className={actionClass}
           onClick={() => {
             setMoveOpen((v) => !v);
-            setLocalMenu(null);
+            setMoreOpen(false);
           }}
         >
           移动到
@@ -297,7 +300,7 @@ function BulkActions() {
                     setMoveOpen(false);
                     void run(() => move(ids, f.id));
                   }}
-                  className="flex h-8 w-full items-center rounded-md px-2.5 text-left text-[0.929rem] hover:bg-surface-2 disabled:opacity-45"
+                  className={menuItemClass}
                 >
                   <span className="truncate">{folderDisplayName(f)}</span>
                 </button>
@@ -306,53 +309,100 @@ function BulkActions() {
           </div>
         )}
       </div>
-      <div className="relative flex shrink-0 items-center gap-1" ref={localMenuRef}>
-        {(["add", "remove"] as const).map((kind) => (
-          <div key={kind} className="relative">
+      <div className="relative shrink-0" ref={moreRef}>
+        <button
+          type="button"
+          disabled={busy}
+          aria-haspopup="menu"
+          aria-expanded={moreOpen}
+          title="更多批量操作"
+          className={actionClass}
+          onClick={() => {
+            setMoreOpen((v) => !v);
+            setMoveOpen(false);
+          }}
+        >
+          更多
+        </button>
+        {moreOpen && (
+          <div
+            role="menu"
+            aria-label="更多批量操作"
+            className="animate-rise absolute right-0 top-8 z-30 max-h-80 w-52 overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-lg"
+          >
             <button
               type="button"
-              disabled={busy || (localFolders.data?.length ?? 0) === 0}
-              title={(localFolders.data?.length ?? 0) === 0 ? "先在左侧新建本地文件夹" : "只改 MailHub 内的本地归类，不改邮箱服务器"}
-              className={actionClass}
+              role="menuitem"
+              disabled={busy}
+              className={menuItemClass}
               onClick={() => {
-                setLocalMenu(localMenu === kind ? null : kind);
-                setMoveOpen(false);
+                setMoreOpen(false);
+                void run(() => setFlags(ids, { starred: true }));
               }}
             >
-              {kind === "add" ? "加入本地文件夹" : "移出本地文件夹"}
+              星标
             </button>
-            {localMenu === kind && (
-              <div
-                role="menu"
-                aria-label={kind === "add" ? "加入本地文件夹" : "移出本地文件夹"}
-                className="animate-rise absolute left-0 top-8 z-30 max-h-72 w-52 overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-lg"
-              >
-                {(localFolders.data ?? []).map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    role="menuitem"
-                    disabled={busy}
-                    onClick={() => {
-                      setLocalMenu(null);
-                      void run(() => setLocalFolders(ids, f.id, kind === "add"));
-                    }}
-                    className="flex h-8 w-full items-center rounded-md px-2.5 text-left text-[0.929rem] hover:bg-surface-2 disabled:opacity-45"
-                  >
-                    <span className="truncate">{localFolderPath(localFolders.data ?? [], f)}</span>
-                  </button>
-                ))}
-              </div>
-            )}
+            <button
+              type="button"
+              role="menuitem"
+              disabled={busy}
+              className={menuItemClass}
+              onClick={() => {
+                setMoreOpen(false);
+                void run(() => setFlags(ids, { starred: false }));
+              }}
+            >
+              取消星标
+            </button>
+            <div role="separator" className="my-1 border-t border-line" />
+            {(["add", "remove"] as const).map((kind) => (
+              <Fragment key={kind}>
+                <div className="px-2.5 pb-0.5 pt-1.5 text-xs text-fg-3">
+                  {kind === "add" ? "加入本地文件夹" : "移出本地文件夹"}
+                </div>
+                {localFolders.isPending ? (
+                  <div className="px-2.5 py-1 text-[0.857rem] text-fg-3">加载中…</div>
+                ) : (localFolders.data ?? []).length === 0 ? (
+                  <div className="px-2.5 py-1 text-[0.857rem] text-fg-3">还没有本地文件夹</div>
+                ) : (
+                  (localFolders.data ?? []).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      role="menuitem"
+                      disabled={busy}
+                      className={menuItemClass}
+                      onClick={() => {
+                        setMoreOpen(false);
+                        void run(() => setLocalFolders(ids, f.id, kind === "add"));
+                      }}
+                    >
+                      <span className="truncate">{localFolderPath(localFolders.data ?? [], f)}</span>
+                    </button>
+                  ))
+                )}
+                {kind === "add" && <div role="separator" className="my-1 border-t border-line" />}
+              </Fragment>
+            ))}
+            <div role="separator" className="my-1 border-t border-line" />
+            <button
+              type="button"
+              role="menuitem"
+              disabled={busy}
+              className={cn(menuItemClass, "text-danger hover:bg-danger/10")}
+              onClick={() => {
+                setMoreOpen(false);
+                void deleteSelected();
+              }}
+            >
+              删除
+            </button>
           </div>
-        ))}
+        )}
       </div>
-      <button type="button" disabled={busy} className={cn(actionClass, "text-danger hover:bg-danger/10")} onClick={() => void deleteSelected()}>
-        删除
-      </button>
-      <button type="button" disabled={busy} className={cn(actionClass, "ml-auto text-fg-2")} onClick={clearSelected}>
-        取消选择
-      </button>
+      <IconButton size="sm" label="取消选择" className="ml-auto" disabled={busy} onClick={clearSelected}>
+        <X className="h-3.5 w-3.5" />
+      </IconButton>
     </div>
   );
 }
@@ -739,7 +789,7 @@ const MessageRow = memo(function MessageRow({
           )}
           {showAccount && m.account_label && (
             <span
-              className="max-w-28 shrink-0 truncate rounded bg-surface-2 px-1.5 py-px text-xs leading-4 text-fg-2 ring-1 ring-inset ring-line"
+              className="max-w-28 shrink-0 truncate rounded bg-surface-2 px-1.5 py-px text-xs leading-4 text-fg-2 ring-1 ring-inset ring-line @max-[24rem]:hidden"
               title={m.account_email}
             >
               {m.account_label}
@@ -801,6 +851,14 @@ const MessageRow = memo(function MessageRow({
           </div>
         </div>
         <div className="flex items-center gap-1.5">
+          {showAccount && m.account_label && (
+            <span
+              className="hidden max-w-28 shrink-0 truncate rounded bg-surface-2 px-1.5 py-px text-xs leading-4 text-fg-2 ring-1 ring-inset ring-line @max-[24rem]:inline-flex"
+              title={m.account_email}
+            >
+              {m.account_label}
+            </span>
+          )}
           {m.has_attachments && <Paperclip className="h-3.5 w-3.5 shrink-0 text-fg-3" />}
           <span className={cn("min-w-0 truncate text-sm", m.unread ? "font-medium text-fg" : "text-fg-2")}>
             {m.subject || "(无主题)"}

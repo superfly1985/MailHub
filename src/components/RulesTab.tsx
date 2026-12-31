@@ -2,10 +2,18 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { Pencil, Plus, Trash } from "lucide-react";
-import { useState } from "react";
+import { Folder, Pencil, Plus, Trash } from "lucide-react";
+import { useRef, useState } from "react";
 
-import { Button, Checkbox, Field, Input, Modal, Select, Toggle } from "./ui";
+import {
+  SettingCard,
+  SettingsDialog,
+  SettingsField,
+  SettingsIconButton,
+  SettingsInput,
+  SettingsSelect,
+} from "./settings-ui";
+import { Button, Checkbox, Toggle } from "./ui";
 import { api } from "../lib/api";
 import { useLocalFolders, useRules } from "../lib/queries";
 import { toastError, useUi } from "../lib/store";
@@ -19,6 +27,12 @@ interface RuleDraft {
   enabled: boolean;
   conditions: RuleConditions;
   folder_ids: number[];
+}
+
+interface RuleErrors {
+  name?: string;
+  conditions?: string;
+  folders?: string;
 }
 
 function summarize(rule: LocalRule): string {
@@ -39,11 +53,13 @@ export function RulesTab() {
   const qc = useQueryClient();
   const pushToast = useUi((s) => s.pushToast);
   const [editing, setEditing] = useState<RuleDraft | null>(null);
+  const [errors, setErrors] = useState<RuleErrors>({});
   const [saving, setSaving] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [applying, setApplying] = useState(false);
   const [report, setReport] = useState<RuleApplyReport | null>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
 
   const folderName = (id: number) => folders.data?.find((f) => f.id === id)?.name ?? `文件夹 ${id}`;
   const refresh = async () => {
@@ -55,10 +71,12 @@ export function RulesTab() {
   };
 
   const openNew = () => {
+    setErrors({});
     setEditing({ name: "", enabled: true, conditions: { ...EMPTY_CONDITIONS }, folder_ids: [] });
   };
 
   const openEdit = (r: LocalRule) => {
+    setErrors({});
     setEditing({
       id: r.id,
       name: r.name,
@@ -80,18 +98,16 @@ export function RulesTab() {
     };
     const hasCondition =
       !!(conditions.from || conditions.to || conditions.subject || conditions.keywords) || conditions.has_attachments !== null;
-    if (!name) {
-      pushToast({ kind: "warning", text: "请填写规则名称" });
+    const next: RuleErrors = {};
+    if (!name) next.name = "请填写规则名称";
+    if (!hasCondition) next.conditions = "至少设置一个匹配条件";
+    if (editing.folder_ids.length === 0) next.folders = "至少选择一个本地文件夹";
+    if (next.name || next.conditions || next.folders) {
+      setErrors(next);
+      if (next.name) nameRef.current?.focus();
       return;
     }
-    if (!hasCondition) {
-      pushToast({ kind: "warning", text: "至少设置一个匹配条件" });
-      return;
-    }
-    if (editing.folder_ids.length === 0) {
-      pushToast({ kind: "warning", text: "至少选择一个本地文件夹" });
-      return;
-    }
+    setErrors({});
     setSaving(true);
     try {
       const input: LocalRuleInput = {
@@ -174,181 +190,270 @@ export function RulesTab() {
 
   const list = rules.data ?? [];
   const hasFolders = (folders.data?.length ?? 0) > 0;
+  const enabledCount = list.filter((r) => r.enabled).length;
 
   return (
-    <div className="mx-auto w-full max-w-2xl space-y-5">
-      <div>
-        <h2 className="text-[1.071rem] font-semibold">本地收信规则</h2>
-        <p className="mt-1 text-[0.929rem] leading-relaxed text-fg-2">
-          规则只在 MailHub 同步新邮件时执行，把命中的邮件加入本地文件夹；不改或回传邮箱服务器。默认只处理规则启用后新同步的邮件。
-        </p>
-      </div>
+    <div className="space-y-3 px-5 pb-7">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[0.857rem] text-fg-2">
+          {list.length ? `${list.length} 条规则 · ${enabledCount} 条启用` : "还没有规则"}
 
-      <div className="flex flex-wrap items-center gap-2">
-        <Button variant="primary" onClick={openNew} disabled={!hasFolders}>
-          <Plus className="h-4 w-4" />
-          新建规则
-        </Button>
-        <Button onClick={() => void openPreview()} disabled={!list.some((r) => r.enabled) || !hasFolders}>
-          应用到已有邮件
-        </Button>
-        {!hasFolders && <span className="text-xs text-fg-3">先在左侧栏新建一个本地文件夹</span>}
+          {!hasFolders && <span className="ml-2">先在左侧栏新建一个本地文件夹</span>}
+        </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            size="lg"
+            onClick={() => void openPreview()}
+            disabled={!list.some((r) => r.enabled) || !hasFolders}
+          >
+            应用到已有邮件
+          </Button>
+          <Button size="lg" variant="primary" onClick={openNew} disabled={!hasFolders}>
+            <Plus className="h-4 w-4" />
+            新建规则
+          </Button>
+        </div>
       </div>
 
       {rules.isPending ? (
-        <div className="text-sm text-fg-3">正在读取规则…</div>
+        <div className="text-[0.929rem] text-fg-2">正在读取规则…</div>
       ) : list.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-line px-4 py-8 text-center text-[0.929rem] text-fg-3">
+        <div className="rounded-[0.929rem] border border-dashed border-line px-4 py-10 text-center text-[0.929rem] text-fg-2">
           还没有收信规则。新建规则后，新到的邮件会按条件自动归到本地文件夹。
         </div>
       ) : (
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           {list.map((r) => (
-            <div key={r.id} className="rounded-lg border border-line bg-surface p-3.5">
-              <div className="flex items-start gap-3">
+            <SettingCard key={r.id}>
+              <div className="flex flex-col gap-3 p-4 @min-[25rem]:flex-row @min-[25rem]:items-start @min-[25rem]:justify-between">
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="truncate text-sm font-medium">{r.name}</span>
-                    {!r.enabled && <span className="shrink-0 rounded bg-surface-2 px-1.5 py-px text-xs text-fg-3">已停用</span>}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[0.964rem] font-semibold leading-snug text-fg">{r.name}</span>
+                    {!r.enabled && (
+                      <span className="rounded-[0.357rem] bg-surface-2 px-1.5 py-0.5 text-[0.786rem] text-fg-2">已停用</span>
+                    )}
                   </div>
-                  <div className="mt-1 text-xs leading-relaxed text-fg-2">{summarize(r)}</div>
-                  <div className="mt-1.5 flex flex-wrap gap-1">
+                  <div className="mt-1 text-[0.857rem] leading-[1.55] text-fg-2">{summarize(r)}</div>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
                     {r.folder_ids.map((id) => (
-                      <span key={id} className="rounded bg-surface-2 px-1.5 py-px text-xs text-fg-2">
+                      <span
+                        key={id}
+                        className="inline-flex h-[1.571rem] items-center gap-1 rounded-[0.429rem] bg-surface-2 px-1.5 text-[0.857rem] text-fg-2"
+                      >
+                        <Folder className="h-3 w-3" />
                         {folderName(id)}
                       </span>
                     ))}
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
-                  <Toggle checked={r.enabled} onChange={() => void toggleEnabled(r)} />
-                  <Button size="sm" variant="ghost" onClick={() => openEdit(r)} title="编辑规则" aria-label="编辑规则">
-                    <Pencil className="h-3.5 w-3.5" />
-                  </Button>
-                  <Button size="sm" variant="ghost" className="text-danger hover:bg-danger/10" onClick={() => void remove(r)} title="删除规则" aria-label="删除规则">
-                    <Trash className="h-3.5 w-3.5" />
-                  </Button>
+                  <div className="mr-1 flex items-center gap-1.5 text-[0.857rem] text-fg-2">
+                    <span>启用</span>
+                    <Toggle
+                      checked={r.enabled}
+                      onChange={() => void toggleEnabled(r)}
+                      ariaLabel={`启用规则：${r.name}`}
+                    />
+                  </div>
+                  <SettingsIconButton label="编辑规则" onClick={() => openEdit(r)}>
+                    <Pencil className="h-4 w-4" />
+                  </SettingsIconButton>
+                  <SettingsIconButton label="删除规则" danger onClick={() => void remove(r)}>
+                    <Trash className="h-4 w-4" />
+                  </SettingsIconButton>
                 </div>
               </div>
-            </div>
+            </SettingCard>
           ))}
         </div>
       )}
 
       {editing && (
-        <Modal
-          open
-          onClose={() => setEditing(null)}
+        <SettingsDialog
           title={editing.id ? "编辑收信规则" : "新建收信规则"}
-          width="max-w-xl"
+          widthClass="max-w-[34rem]"
+          onClose={() => setEditing(null)}
+          onSubmit={() => void save()}
           footer={
             <>
-              <Button onClick={() => setEditing(null)}>取消</Button>
-              <Button variant="primary" disabled={saving} onClick={() => void save()}>
+              <Button size="lg" variant="ghost" onClick={() => setEditing(null)}>
+                取消
+              </Button>
+              <Button size="lg" variant="primary" type="submit" disabled={saving}>
                 {saving ? "保存中…" : "保存规则"}
               </Button>
             </>
           }
         >
-          <div className="space-y-4 p-5">
-            <Field label="规则名称">
-              <Input
+          <div className="space-y-3.5 pt-1">
+            <SettingsField id="rule-name" label="规则名称" error={errors.name}>
+              <SettingsInput
+                id="rule-name"
+                inputRef={nameRef}
                 value={editing.name}
-                onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+                error={errors.name}
+                onChange={(e) => {
+                  setEditing({ ...editing, name: e.target.value });
+                  if (errors.name) setErrors((p) => ({ ...p, name: undefined }));
+                }}
                 autoFocus
                 maxLength={80}
                 placeholder="比如：发票邮件归档"
               />
-            </Field>
-            <div className="space-y-3 rounded-lg border border-line p-3.5">
-              <div className="text-[0.929rem] font-medium">匹配条件（填写的条件全部满足）</div>
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="发件人包含">
-                  <Input value={editing.conditions.from} onChange={(e) => setEditing({ ...editing, conditions: { ...editing.conditions, from: e.target.value } })} placeholder="姓名或邮箱" />
-                </Field>
-                <Field label="收件人包含">
-                  <Input value={editing.conditions.to} onChange={(e) => setEditing({ ...editing, conditions: { ...editing.conditions, to: e.target.value } })} placeholder="姓名或邮箱" />
-                </Field>
-                <Field label="主题包含">
-                  <Input value={editing.conditions.subject} onChange={(e) => setEditing({ ...editing, conditions: { ...editing.conditions, subject: e.target.value } })} />
-                </Field>
-                <Field label="关键词包含">
-                  <Input value={editing.conditions.keywords} onChange={(e) => setEditing({ ...editing, conditions: { ...editing.conditions, keywords: e.target.value } })} placeholder="主题或正文" />
-                </Field>
+            </SettingsField>
+
+            <div className="space-y-3 rounded-[0.714rem] border border-line bg-panel p-3.5">
+              <div className="text-[0.929rem] font-medium text-fg">匹配条件（填写的条件全部满足）</div>
+              <div className="grid grid-cols-1 gap-3 @min-[30rem]:grid-cols-2">
+                <SettingsField id="rule-from" label="发件人包含">
+                  <SettingsInput
+                    id="rule-from"
+                    value={editing.conditions.from}
+                    onChange={(e) => {
+                      setEditing({ ...editing, conditions: { ...editing.conditions, from: e.target.value } });
+                      if (errors.conditions) setErrors((p) => ({ ...p, conditions: undefined }));
+                    }}
+                    placeholder="姓名或邮箱"
+                  />
+                </SettingsField>
+                <SettingsField id="rule-to" label="收件人包含">
+                  <SettingsInput
+                    id="rule-to"
+                    value={editing.conditions.to}
+                    onChange={(e) => {
+                      setEditing({ ...editing, conditions: { ...editing.conditions, to: e.target.value } });
+                      if (errors.conditions) setErrors((p) => ({ ...p, conditions: undefined }));
+                    }}
+                    placeholder="姓名或邮箱"
+                  />
+                </SettingsField>
+                <SettingsField id="rule-subject" label="主题包含">
+                  <SettingsInput
+                    id="rule-subject"
+                    value={editing.conditions.subject}
+                    onChange={(e) => {
+                      setEditing({ ...editing, conditions: { ...editing.conditions, subject: e.target.value } });
+                      if (errors.conditions) setErrors((p) => ({ ...p, conditions: undefined }));
+                    }}
+                  />
+                </SettingsField>
+                <SettingsField id="rule-keywords" label="关键词包含">
+                  <SettingsInput
+                    id="rule-keywords"
+                    value={editing.conditions.keywords}
+                    onChange={(e) => {
+                      setEditing({ ...editing, conditions: { ...editing.conditions, keywords: e.target.value } });
+                      if (errors.conditions) setErrors((p) => ({ ...p, conditions: undefined }));
+                    }}
+                    placeholder="主题或正文"
+                  />
+                </SettingsField>
               </div>
-              <Field label="附件">
-                <Select
-                  value={editing.conditions.has_attachments === null ? "" : editing.conditions.has_attachments ? "yes" : "no"}
-                  onChange={(e) =>
+              <SettingsField id="rule-attachments" label="附件">
+                <SettingsSelect
+                  id="rule-attachments"
+                  value={
+                    editing.conditions.has_attachments === null ? "" : editing.conditions.has_attachments ? "yes" : "no"
+                  }
+                  onChange={(e) => {
                     setEditing({
                       ...editing,
                       conditions: {
                         ...editing.conditions,
                         has_attachments: e.target.value === "" ? null : e.target.value === "yes",
                       },
-                    })
-                  }
+                    });
+                    if (errors.conditions) setErrors((p) => ({ ...p, conditions: undefined }));
+                  }}
                 >
                   <option value="">不限</option>
                   <option value="yes">必须带附件</option>
                   <option value="no">必须不带附件</option>
-                </Select>
-              </Field>
+                </SettingsSelect>
+              </SettingsField>
+              {errors.conditions && (
+                <div role="alert" className="text-[0.857rem] leading-[1.5] text-danger">
+                  {errors.conditions}
+                </div>
+              )}
             </div>
-            <div className="space-y-2 rounded-lg border border-line p-3.5">
-              <div className="text-[0.929rem] font-medium">加入本地文件夹</div>
-              <div className="flex flex-wrap gap-x-5 gap-y-2">
+
+            <div className="space-y-2.5 rounded-[0.714rem] border border-line bg-panel p-3.5">
+              <div className="text-[0.929rem] font-medium text-fg">加入本地文件夹</div>
+              <div className="flex flex-wrap gap-x-5 gap-y-2.5">
                 {(folders.data ?? []).map((f) => {
                   const checked = editing.folder_ids.includes(f.id);
                   return (
                     <Checkbox
                       key={f.id}
+                      size="md"
                       checked={checked}
-                      onChange={(next) =>
+                      onChange={(next) => {
                         setEditing({
                           ...editing,
                           folder_ids: next
                             ? [...new Set([...editing.folder_ids, f.id])]
                             : editing.folder_ids.filter((id) => id !== f.id),
-                        })
-                      }
+                        });
+                        if (errors.folders) setErrors((p) => ({ ...p, folders: undefined }));
+                      }}
                       label={f.name}
                     />
                   );
                 })}
               </div>
-              <p className="text-xs leading-relaxed text-fg-3">只改变 MailHub 内的本地归类，不会移动服务器上的邮件，也不会改服务器文件夹或标记。</p>
+              {errors.folders && (
+                <div role="alert" className="text-[0.857rem] leading-[1.5] text-danger">
+                  {errors.folders}
+                </div>
+              )}
+              <p className="text-[0.857rem] leading-[1.55] text-fg-2">
+                只改变 MailHub 内的本地归类，不会移动服务器上的邮件，也不会改服务器文件夹或标记。
+              </p>
             </div>
-            <Toggle checked={editing.enabled} onChange={(v) => setEditing({ ...editing, enabled: v })} label="启用这条规则（只处理启用后新同步的邮件）" />
+
+            <div className="rounded-[0.714rem] border border-line bg-panel px-3.5 py-2">
+              <Toggle
+                checked={editing.enabled}
+                onChange={(v) => setEditing({ ...editing, enabled: v })}
+                label="启用这条规则（只处理启用后新同步的邮件）"
+              />
+            </div>
           </div>
-        </Modal>
+        </SettingsDialog>
       )}
 
       {previewOpen && (
-        <Modal
-          open
-          onClose={() => setPreviewOpen(false)}
+        <SettingsDialog
           title="应用到已有邮件"
-          width="max-w-md"
+          widthClass="max-w-[28rem]"
+          onClose={() => setPreviewOpen(false)}
           footer={
             <>
-              <Button onClick={() => setPreviewOpen(false)}>取消</Button>
-              <Button variant="primary" disabled={previewBusy || !report || applying} onClick={() => void applyExisting()}>
+              <Button size="lg" variant="ghost" onClick={() => setPreviewOpen(false)}>
+                取消
+              </Button>
+              <Button
+                size="lg"
+                variant="primary"
+                disabled={previewBusy || !report || applying}
+                onClick={() => void applyExisting()}
+              >
                 {applying ? "应用中…" : "确认应用"}
               </Button>
             </>
           }
         >
-          <div className="space-y-3 p-5 text-[0.929rem]">
+          <div className="space-y-3 pt-1 text-[0.929rem] leading-[1.65]">
             {previewBusy || !report ? (
-              <div className="text-fg-3">正在统计匹配邮件…</div>
+              <div className="text-fg-2">正在统计匹配邮件…</div>
             ) : (
               <>
                 <div>
                   将匹配 <b>{report.matched}</b> 封已有邮件，新增 <b>{report.added}</b> 个本地文件夹归类关系。已有归类不会重复添加。
                 </div>
                 {report.rules.length > 0 && (
-                  <div className="space-y-1 rounded-md bg-surface-2 p-3 text-xs">
+                  <div className="space-y-1.5 rounded-[0.643rem] bg-surface-2/70 p-3 text-[0.857rem]">
                     {report.rules.map((r) => (
                       <div key={r.rule_id} className="flex items-center justify-between gap-2">
                         <span className="truncate">{r.name}</span>
@@ -359,11 +464,13 @@ export function RulesTab() {
                     ))}
                   </div>
                 )}
-                <p className="text-xs leading-relaxed text-fg-3">只影响本地虚拟文件夹，不会改邮箱服务器上的邮件。</p>
+                <p className="text-[0.857rem] leading-[1.55] text-fg-2">
+                  只影响本地虚拟文件夹，不会改邮箱服务器上的邮件。
+                </p>
               </>
             )}
           </div>
-        </Modal>
+        </SettingsDialog>
       )}
     </div>
   );

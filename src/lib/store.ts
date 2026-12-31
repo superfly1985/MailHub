@@ -24,7 +24,7 @@ export interface Selection {
 
 export type QuickFilter = "all" | "unread" | "starred" | "attachments";
 
-export type SettingsTab = "general" | "accounts" | "rules" | "mcp";
+export type SettingsTab = "general" | "accounts" | "rules" | "cloud" | "update" | "mcp";
 
 /** 打开写信窗口时带的内容 */
 export interface ComposePrefill {
@@ -63,8 +63,6 @@ interface UiState {
   selectedIds: Set<number>;
   settingsOpen: boolean;
   settingsTab: SettingsTab;
-  /** 侧栏点版本号跳转更新区块的信号，自增一次跳一次 */
-  updateSectionJump: number;
   toasts: Toast[];
 
   setPage: (page: "mail" | "contacts" | "stats") => void;
@@ -80,7 +78,7 @@ interface UiState {
   /** 打开写信（独立窗口）；写什么由 prefill 决定 */
   openCompose: (prefill?: ComposePrefill) => void;
   openSettings: (tab?: SettingsTab) => void;
-  /** 打开设置 → 通用 → 滚到「更新」区块 */
+  /** 打开设置并切到「更新与数据」 */
   openUpdateSection: () => void;
   closeSettings: () => void;
   pushToast: (t: Omit<Toast, "id">, ttlMs?: number) => void;
@@ -99,7 +97,6 @@ export const useUi = create<UiState>((set) => ({
   selectedIds: new Set(),
   settingsOpen: false,
   settingsTab: "general",
-  updateSectionJump: 0,
   toasts: [],
 
   setPage: (page) => set({ page }),
@@ -115,7 +112,7 @@ export const useUi = create<UiState>((set) => ({
   // 写信永远在独立窗口：写一半切出去、切回来都不受主窗口影响
   openCompose: (prefill) => openComposeWindow(prefill),
   openSettings: (tab) => set({ settingsOpen: true, settingsTab: tab ?? "general" }),
-  openUpdateSection: () => set((s) => ({ settingsOpen: true, settingsTab: "general", updateSectionJump: s.updateSectionJump + 1 })),
+  openUpdateSection: () => set({ settingsOpen: true, settingsTab: "update" }),
   closeSettings: () => set({ settingsOpen: false }),
   pushToast: (t, ttlMs = 4000) => {
     const id = toastSeq++;

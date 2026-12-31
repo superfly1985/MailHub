@@ -53,12 +53,14 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
   }, [onClose]);
 
   const item = (m: MenuItem, i: number, inSub = false) => {
-    if (m.separator) return <div key={i} className="my-1 h-px bg-line" />;
+    if (m.separator) return <div key={i} role="separator" className="my-1 h-px bg-line" />;
     const hasSub = !!m.sub?.length;
     return (
       <div key={i} className="relative" onMouseEnter={() => !inSub && setOpenSub(hasSub ? i : null)}>
         <button
           type="button"
+          role="menuitem"
+          aria-haspopup={hasSub ? "menu" : undefined}
           onClick={() => {
             if (hasSub) return;
             onClose();

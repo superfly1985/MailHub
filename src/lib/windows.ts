@@ -43,9 +43,9 @@ export async function takeComposePrefill(): Promise<ComposePrefill | null> {
 }
 
 /** 写信窗口的收场：发送成功、存了草稿之后收起来（隐藏而不是销毁，内容还在） */
-export async function finishCompose() {
+export async function finishCompose(toast?: { kind: "success" | "info"; text: string; detail?: string }) {
   try {
-    await emit(REFRESH_EVENT, {});
+    await emit(REFRESH_EVENT, { toast });
   } catch {
     // 通知不到主窗口也没关系，那边有自动刷新兜底
   }

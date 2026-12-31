@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { MessageList } from "./components/MessageList";
 import { ReadingPane } from "./components/ReadingPane";
@@ -17,8 +17,10 @@ import { Contacts } from "./pages/Contacts";
 import { Stats } from "./pages/Stats";
 
 const DEFAULT_SPLIT = 0.4;
-const MIN_SPLIT = 0.2;
-const MAX_SPLIT = 0.78;
+// 小窗口仍保留三栏：列表给足 300px，阅读区至少留 360px，中间分隔条约 6px
+const MIN_LIST_WIDTH = 300;
+const MIN_READER_WIDTH = 360;
+const SPLIT_HANDLE_WIDTH = 6;
 
 export default function App() {
   useAppEvents();
@@ -71,14 +73,30 @@ export default function App() {
 function MailMain({ paneOff, selectedId }: { paneOff: boolean; selectedId: number | null }) {
   const mainRef = useRef<HTMLElement>(null);
   const [split, setSplit] = useState(() => loadPref("split-ratio", DEFAULT_SPLIT));
+  const [mainW, setMainW] = useState(0);
   const splitRef = useRef(split);
   splitRef.current = split;
+
+  useLayoutEffect(() => {
+    const el = mainRef.current;
+    if (!el) return;
+    const apply = () => setMainW(el.clientWidth);
+    apply();
+    const ro = new ResizeObserver(apply);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const maxListWidth = mainW ? Math.max(MIN_LIST_WIDTH, mainW - SPLIT_HANDLE_WIDTH - MIN_READER_WIDTH) : 0;
+  const listWidth = mainW ? Math.min(maxListWidth, Math.max(MIN_LIST_WIDTH, mainW * split)) : null;
 
   const move = (clientX: number) => {
     const rect = mainRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const ratio = Math.min(MAX_SPLIT, Math.max(MIN_SPLIT, (clientX - rect.left) / rect.width));
-    setSplit(Math.round(ratio * 1000) / 1000);
+    // 按像素限制列表宽度：小窗口默认布局自动落在 300px 列表 / 剩余阅读区
+    const maxList = Math.max(MIN_LIST_WIDTH, rect.width - SPLIT_HANDLE_WIDTH - MIN_READER_WIDTH);
+    const px = Math.min(maxList, Math.max(MIN_LIST_WIDTH, clientX - rect.left));
+    setSplit(Math.round((px / rect.width) * 1000) / 1000);
   };
 
   return (
@@ -86,7 +104,7 @@ function MailMain({ paneOff, selectedId }: { paneOff: boolean; selectedId: numbe
       {(!paneOff || selectedId === null) && (
         <div
           className={cn("flex min-w-0 flex-col", !paneOff && "shrink-0 grow-0")}
-          style={paneOff ? undefined : { width: `${split * 100}%` }}
+          style={paneOff ? undefined : listWidth !== null ? { width: `${listWidth}px` } : { width: `${split * 100}%` }}
         >
           <MessageList />
         </div>

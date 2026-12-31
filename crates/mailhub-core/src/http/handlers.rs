@@ -335,10 +335,10 @@ pub async fn contacts(State(s): State<Arc<Service>>, uri: Uri) -> Api<Vec<Contac
     ok(s.list_contacts(q.get("search").map(|s| s.as_str()), q.get("source").map(|s| s.as_str()))?)
 }
 
-/// (联系人数, 其中自动收集的数)
+/// 联系人数（含自动收集）与其中自动收集的数
 pub async fn contact_counts(State(s): State<Arc<Service>>) -> Api<Value> {
-    let (total, auto) = s.contact_counts()?;
-    ok(json!({ "total": total, "auto": auto }))
+    let (manual, auto) = s.contact_counts()?;
+    ok(json!({ "total": manual + auto, "auto": auto }))
 }
 
 pub async fn save_contact(State(s): State<Arc<Service>>, Json(input): Json<ContactInput>) -> Api<Contact> {

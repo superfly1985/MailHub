@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { ComposeWindow } from "./components/Compose";
 import { FullMessage } from "./components/ReadingPane";
-import { EmptyState, Spinner } from "./components/ui";
+import { EmptyState, Spinner, Toasts } from "./components/ui";
 import { useMailActions, useMessage, useSettings } from "./lib/queries";
 import { useTheme } from "./lib/theme";
 import type { ComposePrefill } from "./lib/store";
@@ -15,8 +15,12 @@ import { takeComposePrefill } from "./lib/windows";
 export function PopoutRoot({ role }: { role: { kind: "compose"; seq: string } | { kind: "reader"; id: number } }) {
   // 独立窗口也要应用主题和字号，不然深色模式下写信窗是白的
   useTheme();
-  if (role.kind === "compose") return <ComposePopout />;
-  return <ReaderPopout id={role.id} />;
+  return (
+    <>
+      {role.kind === "compose" ? <ComposePopout /> : <ReaderPopout id={role.id} />}
+      <Toasts />
+    </>
+  );
 }
 
 /** 写信窗口：开窗时 Rust 把这次要写的内容存好了，按自己的标签来取 */
@@ -70,7 +74,7 @@ function ReaderPopout({ id }: { id: number }) {
     return <EmptyState icon={<CircleX />} title="打不开这封邮件" hint={error instanceof Error ? error.message : String(error)} />;
   }
   return (
-    <div className="flex h-full flex-col bg-surface">
+    <div className="@container flex h-full flex-col bg-surface">
       <FullMessage d={d} active />
     </div>
   );

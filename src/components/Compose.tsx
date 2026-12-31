@@ -65,6 +65,10 @@ export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
     inReplyTo: d?.in_reply_to ?? prefill.inReplyTo ?? null,
     references: d?.references ?? prefill.references ?? [],
   });
+  // 回复、转发和草稿已有正文，光标应落在正文开头；空白新邮件则从收件人开始写
+  const focusBodyOnOpen = Boolean(
+    d || prefill.html?.trim() || prefill.inReplyTo || (prefill.references?.length ?? 0) > 0,
+  );
 
   const enabled = (accounts.data ?? []).filter((a) => a.enabled);
   const resolvedAccount = accountId && enabled.some((a) => a.id === accountId) ? accountId : (enabled.find((a) => a.is_default) ?? enabled[0])?.id ?? null;
@@ -81,17 +85,18 @@ export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
 
   // 初始化正文（回复/转发带着引用的原文）
   useEffect(() => {
-    const html = d?.body_html ?? prefill.html ?? "";
-    if (editorRef.current) {
-      editorRef.current.innerHTML = html;
-      // 光标放到最前面
-      const sel = window.getSelection();
-      const range = document.createRange();
-      range.selectNodeContents(editorRef.current);
-      range.collapse(true);
-      sel?.removeAllRanges();
-      sel?.addRange(range);
-    }
+    const editor = editorRef.current;
+    if (!editor) return;
+    editor.innerHTML = d?.body_html ?? prefill.html ?? "";
+    if (!focusBodyOnOpen) return;
+    // 显式聚焦正文再把光标放到最前面；空白新邮件不碰焦点，留给收件人输入框
+    editor.focus();
+    const sel = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    range.collapse(true);
+    sel?.removeAllRanges();
+    sel?.addRange(range);
   }, []);
 
   // 窗口标题跟着主题走，多封草稿在任务栏里分得清
@@ -219,6 +224,7 @@ export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
   };
 
   const send = async () => {
+    if (sendMutation.isPending) return;
     if (!resolvedAccount) {
       pushToast({ kind: "error", text: "还没有可用的邮箱账号", detail: "请先在设置里添加账号" });
       return;
@@ -228,8 +234,9 @@ export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
       return;
     }
     const html = bodyHtml();
-    if (!htmlToText(html).trim()) {
-      pushToast({ kind: "error", text: "邮件内容不能为空" });
+    const text = htmlToText(html);
+    if (!text && attachments.length === 0) {
+      pushToast({ kind: "error", text: "请填写邮件内容或添加附件" });
       return;
     }
     await sendMutation.mutateAsync({
@@ -239,7 +246,7 @@ export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
       bcc,
       subject,
       html,
-      text: htmlToText(html),
+      text,
       attachments,
       in_reply_to: meta.current.inReplyTo,
       references: meta.current.references,
@@ -298,8 +305,8 @@ export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
         }}
       >
         <div className="border-b border-line text-sm">
-          <Row label="发件账号">
-            <Select value={resolvedAccount ?? ""} onChange={(e) => setAccountId(e.target.value)} className="h-7 border-transparent bg-transparent hover:border-line">
+          <Row label="发件账号" htmlFor="compose-from">
+            <Select id="compose-from" value={resolvedAccount ?? ""} onChange={(e) => setAccountId(e.target.value)} className="h-7 border-transparent bg-transparent hover:border-line">
               {enabled.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.display_name ? `${a.display_name} ` : ""}
@@ -308,16 +315,17 @@ export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
               ))}
             </Select>
           </Row>
-          <Row label="收件人">
+          <Row label="收件人" htmlFor="compose-to">
             <div className="flex min-w-0 items-center gap-1.5">
               <AddressInput
+                id="compose-to"
                 value={to}
                 onChange={(next) => {
                   setTo(next);
                   markDirty();
                 }}
                 placeholder="姓名 <邮箱>，回车确认；输入时从通讯录联想"
-                autoFocus
+                autoFocus={!focusBodyOnOpen}
                 className="min-w-0 flex-1"
               />
               <GroupPicker onPick={(ms) => insertGroup(ms, "to")} />
@@ -332,9 +340,10 @@ export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
           )}
           {showCc && (
             <>
-              <Row label="抄送">
+              <Row label="抄送" htmlFor="compose-cc">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <AddressInput
+                    id="compose-cc"
                     value={cc}
                     onChange={(next) => {
                       setCc(next);
@@ -346,9 +355,10 @@ export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
                   <GroupPicker onPick={(ms) => insertGroup(ms, "cc")} />
                 </div>
               </Row>
-              <Row label="密送">
+              <Row label="密送" htmlFor="compose-bcc">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <AddressInput
+                    id="compose-bcc"
                     value={bcc}
                     onChange={(next) => {
                       setBcc(next);
@@ -362,8 +372,9 @@ export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
               </Row>
             </>
           )}
-          <Row label="主题">
+          <Row label="主题" htmlFor="compose-subject">
             <Input
+              id="compose-subject"
               value={subject}
               onChange={(e) => {
                 setSubject(e.target.value);
@@ -401,6 +412,7 @@ export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
                 if (e.key === "Escape") setLinking(false);
               }}
               onBlur={() => setLinking(false)}
+              aria-label="链接网址"
               placeholder="网址，回车确认"
               className="h-6 w-56 rounded border border-line bg-surface px-2 text-[0.929rem] outline-none focus:border-accent"
             />
@@ -414,16 +426,21 @@ export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
             dragging && "bg-accent-soft",
           )}
         >
+          {/* Tailwind 的 preflight 会把 p 的段距和 ul/ol 的列表标记清零；
+              这里补回和阅读页（iframe 默认样式）一致的排版，避免写信看不到段落和列表 */}
           <div
             ref={editorRef}
             contentEditable
+            role="textbox"
+            aria-multiline="true"
+            aria-label="邮件正文"
             spellCheck={false}
             suppressContentEditableWarning
             onInput={markDirty}
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) e.preventDefault();
             }}
-            className="select-text absolute inset-0 overflow-y-auto px-5 py-3 text-sm leading-relaxed outline-none [&_a]:text-accent [&_blockquote]:border-l [&_blockquote]:border-line [&_blockquote]:pl-3 [&_blockquote]:text-fg-2"
+            className="select-text absolute inset-0 overflow-y-auto px-5 py-3 text-base leading-[1.7] outline-none [&_a]:text-accent [&_blockquote]:my-2 [&_blockquote]:border-l-[3px] [&_blockquote]:border-line [&_blockquote]:px-3.5 [&_blockquote]:py-1 [&_blockquote]:text-fg-2 [&_li]:my-0.5 [&_ol]:my-[1em] [&_ol]:list-decimal [&_ol]:pl-[40px] [&_p]:my-[1em] [&_ul]:my-[1em] [&_ul]:list-disc [&_ul]:pl-[40px]"
           />
           {dragging && (
             <div className="pointer-events-none absolute inset-2 flex items-center justify-center rounded-lg border-2 border-dashed border-accent bg-accent-soft/80 text-sm font-medium text-accent-fg">
@@ -464,7 +481,7 @@ export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
               <Paperclip className="h-3.5 w-3.5" />
               添加附件
             </Button>
-            <span className="ml-auto pr-2 text-xs text-fg-3">也可以直接把文件拖进来 · Ctrl+Enter 发送</span>
+            <span className="ml-auto pr-2 text-xs text-fg-3">也可以直接把文件拖进来</span>
           </div>
         )}
       </div>
@@ -476,17 +493,19 @@ export function ComposeWindow({ prefill }: { prefill: ComposePrefill }) {
         </Button>
         <Button variant="primary" disabled={sendMutation.isPending} onClick={() => void send()}>
           {sendMutation.isPending && <Spinner className="h-3.5 w-3.5" />}
-          发送
+          {sendMutation.isPending ? "发送中…" : "发送"}
         </Button>
       </footer>
     </div>
   );
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
+function Row({ label, htmlFor, children }: { label: string; htmlFor: string; children: ReactNode }) {
   return (
     <div className="flex items-center border-b border-line/70 last:border-b-0">
-      <div className="w-[5.429rem] shrink-0 pl-4 text-[0.929rem] text-fg-3">{label}</div>
+      <label htmlFor={htmlFor} className="w-[5.429rem] shrink-0 pl-4 text-[0.929rem] text-fg-3">
+        {label}
+      </label>
       <div className="min-w-0 flex-1 py-1 pr-3">{children}</div>
     </div>
   );

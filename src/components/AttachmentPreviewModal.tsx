@@ -4,7 +4,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { save } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
 
-import { Button, Modal, Spinner } from "./ui";
+import { SettingsDialog } from "./settings-ui";
+import { Button, Spinner } from "./ui";
 import { api, system } from "../lib/api";
 import { errorText, toastError, useUi } from "../lib/store";
 import type { Attachment, AttachmentPreview } from "../lib/types";
@@ -82,22 +83,25 @@ export function AttachmentPreviewModal({
   };
 
   return (
-    <Modal
-      open
-      onClose={onClose}
+    <SettingsDialog
       title={attachment.filename}
-      width="max-w-5xl"
+      onClose={onClose}
+      widthClass="max-w-5xl"
       footer={
         <>
-          <Button onClick={() => void saveOne()}>保存到…</Button>
-          <Button onClick={() => void openDefault()}>用默认程序打开</Button>
-          <Button variant="primary" onClick={onClose}>
+          <Button size="lg" variant="ghost" onClick={onClose}>
             关闭
+          </Button>
+          <Button size="lg" variant="secondary" onClick={() => void saveOne()}>
+            保存到…
+          </Button>
+          <Button size="lg" variant="primary" onClick={() => void openDefault()}>
+            用默认程序打开
           </Button>
         </>
       }
     >
-      <div className="p-5">
+      <div>
         {state.status === "loading" ? (
           <div className="flex min-h-64 flex-col items-center justify-center gap-2 text-[0.929rem] text-fg-3">
             <Spinner className="h-5 w-5" />
@@ -107,7 +111,7 @@ export function AttachmentPreviewModal({
           <div className="flex min-h-64 flex-col items-center justify-center gap-2 px-6 text-center">
             <div className="text-[1.071rem] font-medium">无法在界面内预览</div>
             <div className="max-w-md text-[0.929rem] leading-relaxed text-fg-2">{state.message}</div>
-            <Button className="mt-2" onClick={() => void openDefault()}>
+            <Button size="lg" className="mt-2" onClick={() => void openDefault()}>
               用默认程序打开
             </Button>
           </div>
@@ -125,6 +129,6 @@ export function AttachmentPreviewModal({
           </pre>
         )}
       </div>
-    </Modal>
+    </SettingsDialog>
   );
 }

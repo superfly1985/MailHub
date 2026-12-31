@@ -15,8 +15,10 @@ export function useAppEvents() {
 
   useEffect(() => {
     // 写信窗口存草稿/发信后广播一下，这里把本地列表刷出来
-    const unlistenRefresh = listen(REFRESH_EVENT, () => {
+    const unlistenRefresh = listen<{ toast?: { kind: "success" | "info"; text: string; detail?: string } }>(REFRESH_EVENT, ({ payload }) => {
       void refreshLists(queryClient);
+      // 发信成功的提示由主窗口显示：写信窗口随即收起，弹在那边看不见
+      if (payload?.toast) pushToast(payload.toast);
     });
     let timer: number | undefined;
     let disposed = false;

@@ -3,11 +3,13 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { ArrowDownToLine, ArrowUpFromLine, Check, Pencil, PenLine, Plus, Power, Search, Trash, Users, X } from "lucide-react";
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { ArrowDownToLine, ArrowUpFromLine, Check, MoreHorizontal, Pencil, PenLine, Plus, Power, Search, Trash, Users, X } from "lucide-react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { Avatar } from "../components/Avatar";
-import { Button, EmptyState, Field, IconButton, Input, Modal, Spinner } from "../components/ui";
+import { ContextMenu } from "../components/ContextMenu";
+import { SettingsDialog, SettingsField, SettingsIconButton, SettingsInput } from "../components/settings-ui";
+import { Button, EmptyState, IconButton, Spinner } from "../components/ui";
 import { api } from "../lib/api";
 import { cn } from "../lib/cn";
 import { fmtRelative } from "../lib/format";
@@ -51,6 +53,7 @@ export function Contacts() {
   // 标签筛选：纯前端过滤，通讯录规模不需要动接口
   const [tag, setTag] = useState("");
   const [editing, setEditing] = useState<Contact | "new" | null>(null);
+  const [rowMenu, setRowMenu] = useState<{ x: number; y: number; c: Contact } | null>(null);
   const [busy, setBusy] = useState(false);
 
   const list = useContacts(q, source);
@@ -97,7 +100,7 @@ export function Contacts() {
 
   return (
     // min-h-0 不能省：缺了它 section 会被内容撑开，联系人列表失去溢出、滚轮滚不动
-    <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-surface">
+    <section className="@container flex min-h-0 min-w-0 flex-1 flex-col bg-surface">
       <div className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-4">
         <h1 className="text-[1.071rem] font-semibold">通讯录</h1>
         <div className="flex rounded-md bg-surface-2 p-0.5">
@@ -208,63 +211,68 @@ export function Contacts() {
                 hint={q ? "换个关键词试试" : tag ? `没有打了「${tag}」标签的联系人` : "收发过的联系人会自动记录；也可以点“导入”从外部通讯录带入"}
               />
             ) : (
-              <table className="w-full min-w-[760px] table-fixed border-collapse text-sm">
+              <table className="w-full table-fixed border-collapse text-sm">
                 <thead className="sticky top-0 bg-surface text-left text-xs text-fg-3">
                   <tr className="border-b border-line">
-                    <Th className="w-44 pl-4">姓名</Th>
-                    <Th className="w-64">邮箱</Th>
+                    <Th className="w-[10.5rem] pl-4">姓名</Th>
+                    <Th className="w-[11.5rem]">邮箱</Th>
                     <Th>标签 / 备注</Th>
-                    <Th className="w-16">来源</Th>
-                    <Th className="w-16 text-right">来往</Th>
-                    <Th className="w-20 text-right">最近</Th>
-                    <Th className="w-32" />
+                    <Th className="hidden w-14 @min-[56rem]:table-cell">来源</Th>
+                    <Th className="w-[3.25rem] text-right">来往</Th>
+                    <Th className="hidden w-[4.75rem] text-right @min-[56rem]:table-cell">最近</Th>
+                    <Th className="w-[5.5rem]" />
                   </tr>
                 </thead>
                 <tbody>
                   {shown.map((c) => (
-                    <tr key={c.id} className={cn("group border-b border-line/60 transition-colors hover:bg-surface-2/60", !c.enabled && "opacity-55")}>
+                    <tr key={c.id} className={cn("group border-b border-line/60 transition-colors hover:bg-surface-2/60", !c.enabled && "bg-surface-2/25")}>
                       <td className="py-2 pl-4">
-                        <div className="flex items-center gap-2.5">
+                        <div className="flex min-w-0 items-center gap-2.5">
                           <Avatar name={c.name} email={c.email} size={28} />
-                          <span className="truncate font-medium">{c.name || <span className="font-normal text-fg-3">(未填姓名)</span>}</span>
-                          {!c.enabled && <span className="shrink-0 rounded bg-surface-2 px-1.5 py-px text-xs text-fg-3">已停用</span>}
+                          <span className={cn("min-w-0 truncate font-medium", !c.enabled && "text-fg-3")}>
+                            {c.name || <span className="font-normal text-fg-3">(未填姓名)</span>}
+                          </span>
+                          {!c.enabled && <span className="shrink-0 rounded bg-surface-2 px-1.5 py-px text-xs text-fg-2">已停用</span>}
                         </div>
                       </td>
-                      <td className="select-text truncate text-fg-2">{c.email}</td>
+                      <td className="select-text truncate text-fg-2" title={c.email}>
+                        {c.email}
+                      </td>
                       <td>
                         <div className="flex min-w-0 items-center gap-2">
                           <TagCell tag={c.group} options={tagOptions(usedTags)} onPick={(t) => applyTag(c, t)} />
-                          <span className="min-w-0 truncate text-fg-2">{c.note}</span>
+                          <span className="min-w-0 truncate text-fg-2" title={c.note}>
+                            {c.note}
+                          </span>
                         </div>
                       </td>
-                      <td>
-                        <span className={cn("whitespace-nowrap rounded px-1.5 py-px text-xs", c.source === "auto" ? "bg-surface-2 text-fg-3" : "bg-accent-soft text-accent-fg")}>
-                          {SOURCE_LABEL[c.source] ?? c.source}
-                        </span>
+                      <td className="hidden @min-[56rem]:table-cell">
+                        <span className="whitespace-nowrap rounded bg-surface-2 px-1.5 py-px text-xs text-fg-2">{SOURCE_LABEL[c.source] ?? c.source}</span>
                       </td>
                       <td className="text-right tabular-nums text-fg-2">{c.hit_count}</td>
-                      <td className="overflow-hidden whitespace-nowrap text-right text-xs text-fg-3">{fmtRelative(c.last_seen)}</td>
+                      <td className="hidden overflow-hidden whitespace-nowrap text-right text-xs text-fg-3 @min-[56rem]:table-cell">{fmtRelative(c.last_seen)}</td>
                       <td className="overflow-hidden">
-                        <div className="flex items-center justify-end gap-0.5 pr-1.5 opacity-0 transition-opacity group-hover:opacity-100">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            title={c.enabled ? "停用（写信联想不再带出）" : "启用"}
-                            aria-label={c.enabled ? "停用" : "启用"}
-                            onClick={() => setEnabled.mutate({ id: c.id, enabled: !c.enabled })}
-                            className={cn("w-7 px-0", c.enabled ? "text-fg-2" : "text-accent")}
-                          >
-                            <Power className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button size="sm" variant="ghost" title="写信" aria-label="写信" onClick={() => openCompose({ to: [{ name: c.name, email: c.email }] })} className="w-7 px-0">
-                            <PenLine className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button size="sm" variant="ghost" title="编辑" aria-label="编辑" onClick={() => setEditing(c)} className="w-7 px-0">
+                        <div className="flex items-center justify-end gap-0.5 pr-1.5">
+                          <IconButton size="sm" label="编辑" onClick={() => setEditing(c)}>
                             <Pencil className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button size="sm" variant="danger" title="删除" aria-label="删除" onClick={() => void remove(c)} className="w-7 px-0">
-                            <Trash className="h-3.5 w-3.5" />
-                          </Button>
+                          </IconButton>
+                          <IconButton
+                            size="sm"
+                            label="更多操作"
+                            aria-haspopup="menu"
+                            aria-expanded={rowMenu?.c.id === c.id}
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              if (rowMenu?.c.id === c.id) {
+                                setRowMenu(null);
+                                return;
+                              }
+                              const r = e.currentTarget.getBoundingClientRect();
+                              setRowMenu({ x: Math.max(8, r.right - 176), y: r.bottom + 4, c });
+                            }}
+                          >
+                            <MoreHorizontal className="h-4 w-4" />
+                          </IconButton>
                         </div>
                       </td>
                     </tr>
@@ -273,6 +281,28 @@ export function Contacts() {
               </table>
             )}
           </div>
+
+          {rowMenu && (
+            <ContextMenu
+              x={rowMenu.x}
+              y={rowMenu.y}
+              onClose={() => setRowMenu(null)}
+              items={[
+                {
+                  icon: <PenLine />,
+                  label: "写信",
+                  onClick: () => openCompose({ to: [{ name: rowMenu.c.name, email: rowMenu.c.email }] }),
+                },
+                {
+                  icon: <Power />,
+                  label: rowMenu.c.enabled ? "停用" : "启用",
+                  onClick: () => setEnabled.mutate({ id: rowMenu.c.id, enabled: !rowMenu.c.enabled }),
+                },
+                { separator: true, label: "" },
+                { icon: <Trash />, label: "删除", danger: true, onClick: () => void remove(rowMenu.c) },
+              ]}
+            />
+          )}
 
           <ContactDialog
             key={contactKey(editing)}
@@ -300,10 +330,13 @@ function ContactDialog({ contact, onClose }: { contact: Contact | "new" | null; 
   const save = useSaveContact();
   const groups = useContactGroups();
   const c = contact === "new" ? null : contact;
+  const uid = useId();
   const [name, setName] = useState(c?.name ?? "");
   const [email, setEmail] = useState(c?.email ?? "");
   const [group, setGroup] = useState(c?.group ?? "");
   const [note, setNote] = useState(c?.note ?? "");
+
+  if (contact === null) return null;
 
   const submit = async () => {
     if (!email.trim()) return;
@@ -318,43 +351,48 @@ function ContactDialog({ contact, onClose }: { contact: Contact | "new" | null; 
   };
 
   return (
-    <Modal
-      open={contact !== null}
-      onClose={onClose}
+    <SettingsDialog
       title={c ? "编辑联系人" : "添加联系人"}
-      width="max-w-md"
+      onClose={onClose}
+      onSubmit={() => void submit()}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button size="lg" variant="ghost" onClick={onClose}>
             取消
           </Button>
-          <Button variant="primary" disabled={save.isPending || !email.trim()} onClick={() => void submit()}>
+          <Button size="lg" variant="primary" type="submit" disabled={save.isPending || !email.trim()}>
             保存
           </Button>
         </>
       }
     >
-      <div className="space-y-4 p-5">
-        <Field label="邮箱">
-          <Input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" autoFocus />
-        </Field>
-        <Field label="姓名">
-          <Input value={name} onChange={(e) => setName(e.target.value)} />
-        </Field>
-        <Field label="标签" hint="预置标签可直接下拉选；输入新名字就新建一个，留空 = 不打标签">
-          <Input value={group} onChange={(e) => setGroup(e.target.value)} list="contact-group-options" placeholder="同事 / 客户 / 家人 / 自定义" />
-          <datalist id="contact-group-options">
+      <div className="space-y-4">
+        <SettingsField id={`${uid}-email`} label="邮箱">
+          <SettingsInput id={`${uid}-email`} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" autoFocus />
+        </SettingsField>
+        <SettingsField id={`${uid}-name`} label="姓名">
+          <SettingsInput id={`${uid}-name`} value={name} onChange={(e) => setName(e.target.value)} />
+        </SettingsField>
+        <SettingsField id={`${uid}-group`} label="标签" hint="预置标签可直接下拉选；输入新名字就新建一个，留空 = 不打标签">
+          <SettingsInput
+            id={`${uid}-group`}
+            value={group}
+            onChange={(e) => setGroup(e.target.value)}
+            list={`${uid}-group-options`}
+            placeholder="同事 / 客户 / 家人 / 自定义"
+          />
+          <datalist id={`${uid}-group-options`}>
             {tagOptions(groups.data ?? []).map((g) => (
               <option key={g} value={g} />
             ))}
           </datalist>
-        </Field>
-        <Field label="备注">
-          <Input value={note} onChange={(e) => setNote(e.target.value)} />
-        </Field>
-        {c?.source === "auto" && <div className="text-xs text-fg-3">这是自动收集的联系人，保存后会转为正式联系人。</div>}
+        </SettingsField>
+        <SettingsField id={`${uid}-note`} label="备注">
+          <SettingsInput id={`${uid}-note`} value={note} onChange={(e) => setNote(e.target.value)} />
+        </SettingsField>
+        {c?.source === "auto" && <div className="text-[0.857rem] leading-[1.5] text-fg-2">这是自动收集的联系人，保存后会转为正式联系人。</div>}
       </div>
-    </Modal>
+    </SettingsDialog>
   );
 }
 
@@ -377,8 +415,12 @@ function GroupsView() {
   return (
     <>
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-3">
-        <span className="text-[0.929rem] text-fg-3">建一个组把常用收件人放在一起，写信时一键插入；成员可以是从通讯录挑的，也可以是临时邮箱。</span>
-        <span className="flex-1" />
+        <span
+          className="min-w-0 flex-1 truncate text-[0.929rem] text-fg-3"
+          title="建一个组把常用收件人放在一起，写信时一键插入；成员可以是从通讯录挑的，也可以是临时邮箱。"
+        >
+          建一个组把常用收件人放在一起，写信时一键插入；成员可以是从通讯录挑的，也可以是临时邮箱。
+        </span>
         <Button size="sm" variant="primary" onClick={() => setEditing("new")}>
           <Plus className="h-3.5 w-3.5" />
           新建邮件组
@@ -400,7 +442,7 @@ function GroupsView() {
                 <Th className="w-48 pl-4">组名</Th>
                 <Th>成员</Th>
                 <Th className="w-28 text-right">更新</Th>
-                <Th className="w-24" />
+                <Th className="w-28" />
               </tr>
             </thead>
             <tbody>
@@ -426,7 +468,7 @@ function GroupsView() {
                   </td>
                   <td className="text-right text-xs text-fg-3">{fmtRelative(g.updated_at)}</td>
                   <td>
-                    <div className="flex items-center justify-end gap-0.5 pr-2 opacity-0 transition-opacity group-hover:opacity-100">
+                    <div className="flex items-center justify-end gap-0.5 pr-2">
                       <Button
                         size="sm"
                         variant="ghost"
@@ -434,13 +476,14 @@ function GroupsView() {
                         aria-label="给全组写信"
                         disabled={g.members.length === 0}
                         onClick={() => openCompose({ to: g.members.map((m) => ({ name: m.name, email: m.email })) })}
+                        className="w-7 px-0 disabled:opacity-45"
                       >
                         <PenLine className="h-3.5 w-3.5" />
                       </Button>
-                      <Button size="sm" variant="ghost" title="编辑" aria-label="编辑" onClick={() => setEditing(g)}>
+                      <Button size="sm" variant="ghost" title="编辑" aria-label="编辑" onClick={() => setEditing(g)} className="w-7 px-0">
                         <Pencil className="h-3.5 w-3.5" />
                       </Button>
-                      <Button size="sm" variant="danger" title="删除" aria-label="删除" onClick={() => void remove(g)}>
+                      <Button size="sm" variant="danger" title="删除" aria-label="删除" onClick={() => void remove(g)} className="w-7 px-0">
                         <Trash className="h-3.5 w-3.5" />
                       </Button>
                     </div>
@@ -467,8 +510,11 @@ function groupKey(g: MailGroup | "new" | null): string {
 function GroupDialog({ group, onClose }: { group: MailGroup | "new" | null; onClose: () => void }) {
   const save = useSaveGroup();
   const g = group === "new" ? null : group;
+  const uid = useId();
   const [name, setName] = useState(g?.name ?? "");
   const [members, setMembers] = useState<GroupMember[]>(g?.members ?? []);
+
+  if (group === null) return null;
 
   const setRow = (i: number, patch: Partial<GroupMember>) =>
     setMembers((prev) => prev.map((m, idx) => (idx === i ? { ...m, ...patch } : m)));
@@ -491,56 +537,61 @@ function GroupDialog({ group, onClose }: { group: MailGroup | "new" | null; onCl
   };
 
   return (
-    <Modal
-      open={group !== null}
-      onClose={onClose}
+    <SettingsDialog
       title={g ? "编辑邮件组" : "新建邮件组"}
-      width="max-w-lg"
+      widthClass="max-w-lg"
+      onClose={onClose}
+      onSubmit={() => void submit()}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button size="lg" variant="ghost" onClick={onClose}>
             取消
           </Button>
-          <Button variant="primary" disabled={save.isPending || !name.trim()} onClick={() => void submit()}>
+          <Button size="lg" variant="primary" type="submit" disabled={save.isPending || !name.trim()}>
             保存
           </Button>
         </>
       }
     >
-      <div className="flex max-h-[70vh] flex-col gap-4 p-5">
-        <Field label="组名">
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="客户 / 项目组 / 通知名单" autoFocus />
-        </Field>
-        <div className="min-h-0 space-y-1.5 overflow-y-auto">
-          <div className="flex items-center justify-between text-xs text-fg-3">
-            <span>成员（可从通讯录联想，也可以填没有的邮箱）</span>
-          </div>
+      <div className="flex flex-col gap-4">
+        <SettingsField id={`${uid}-name`} label="组名">
+          <SettingsInput id={`${uid}-name`} value={name} onChange={(e) => setName(e.target.value)} placeholder="客户 / 项目组 / 通知名单" autoFocus />
+        </SettingsField>
+        <div className="space-y-2">
+          <div className="text-[0.857rem] leading-[1.55] text-fg-2">成员（可从通讯录联想，也可以填没有的邮箱）</div>
           {members.map((m, i) => (
             <div key={i} className="flex items-center gap-2">
-              <Input
+              <SettingsInput
                 value={m.email}
                 onChange={(e) => setRow(i, { email: e.target.value })}
                 list="group-member-options"
                 placeholder="name@example.com"
+                aria-label={`成员 ${i + 1} 邮箱`}
                 className="min-w-0 flex-1"
               />
-              <Input value={m.name} onChange={(e) => setRow(i, { name: e.target.value })} placeholder="姓名（可选）" className="w-32 shrink-0" />
-              <IconButton label="移除" onClick={() => removeRow(i)} className="text-fg-3">
-                <Trash className="h-3.5 w-3.5" />
-              </IconButton>
+              <SettingsInput
+                value={m.name}
+                onChange={(e) => setRow(i, { name: e.target.value })}
+                placeholder="姓名（可选）"
+                aria-label={`成员 ${i + 1} 姓名`}
+                className="w-32 shrink-0"
+              />
+              <SettingsIconButton label={`移除成员 ${i + 1}`} danger onClick={() => removeRow(i)}>
+                <Trash className="h-4 w-4" />
+              </SettingsIconButton>
             </div>
           ))}
           <datalist id="group-member-options">
             {/* 成员邮箱联想来自整个通讯录；轻量做法，量大了再换 suggest 接口 */}
             <MemberOptions />
           </datalist>
-          <Button size="sm" variant="ghost" onClick={addRow}>
-            <Plus className="h-3.5 w-3.5" />
+          <Button size="lg" variant="secondary" onClick={addRow}>
+            <Plus className="h-4 w-4" />
             添加成员
           </Button>
         </div>
       </div>
-    </Modal>
+    </SettingsDialog>
   );
 }
 
@@ -580,7 +631,7 @@ function TagCell({ tag, options, onPick }: { tag: string; options: string[]; onP
         }}
         className={cn(
           "shrink-0 rounded px-1.5 py-px text-xs transition-opacity",
-          tag ? tagColor(tag) : "border border-dashed border-line text-fg-3 opacity-0 group-hover:opacity-100",
+          tag ? tagColor(tag) : "border border-dashed border-line text-fg-3 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 group-focus-within:opacity-100",
         )}
       >
         {tag || "+ 标签"}

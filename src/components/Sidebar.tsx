@@ -28,7 +28,8 @@ import { useAccounts, useAllFolders, useDrafts, useLocalFolders } from "../lib/q
 import { INBOX_ALL, toastError, type Selection, useUi } from "../lib/store";
 import { useUpdate } from "../lib/updater";
 import type { Folder as FolderT, FolderRole, LocalFolder } from "../lib/types";
-import { Button, Field, IconButton, Input, Modal, Select } from "./ui";
+import { Button, IconButton } from "./ui";
+import { SettingsDialog, SettingsField, SettingsInput, SettingsSelect } from "./settings-ui";
 
 export const STARRED_ALL: Selection = { scope: "all", starred: true, title: "星标邮件" };
 export const DRAFTS_ALL: Selection = { scope: "all", drafts: true, title: "草稿箱" };
@@ -477,34 +478,34 @@ export function Sidebar() {
         {navItem(page === "stats", "统计", <ChartColumn className="h-4 w-4" />, () => setPage("stats"))}
       </div>
       {folderDialog && (
-        <Modal
-          open
-          onClose={() => setFolderDialog(null)}
+        <SettingsDialog
           title={folderDialog.id ? "编辑本地文件夹" : "新建本地文件夹"}
-          width="max-w-md"
+          onClose={() => setFolderDialog(null)}
+          onSubmit={() => void saveFolder()}
           footer={
             <>
-              <Button onClick={() => setFolderDialog(null)}>取消</Button>
-              <Button variant="primary" disabled={folderBusy} onClick={() => void saveFolder()}>
+              <Button size="lg" variant="ghost" onClick={() => setFolderDialog(null)}>
+                取消
+              </Button>
+              <Button size="lg" variant="primary" type="submit" disabled={folderBusy}>
                 {folderBusy ? "保存中…" : "保存"}
               </Button>
             </>
           }
         >
-          <div className="space-y-4 p-5">
-            <Field label="名称">
-              <Input
+          <div className="space-y-4">
+            <SettingsField id="local-folder-name" label="名称">
+              <SettingsInput
+                id="local-folder-name"
                 value={folderDialog.name}
                 onChange={(e) => setFolderDialog({ ...folderDialog, name: e.target.value })}
                 autoFocus
                 maxLength={80}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.nativeEvent.isComposing) void saveFolder();
-                }}
               />
-            </Field>
-            <Field label="上级文件夹">
-              <Select
+            </SettingsField>
+            <SettingsField id="local-folder-parent" label="上级文件夹">
+              <SettingsSelect
+                id="local-folder-parent"
                 value={folderDialog.parent_id ?? ""}
                 onChange={(e) =>
                   setFolderDialog({
@@ -532,11 +533,11 @@ export function Sidebar() {
                       {folder.name}
                     </option>
                   ))}
-              </Select>
-            </Field>
-            <p className="text-xs leading-relaxed text-fg-3">本地文件夹只在 MailHub 内归类邮件，不改变邮箱服务器上的文件夹或邮件位置。</p>
+              </SettingsSelect>
+            </SettingsField>
+            <p className="text-[0.857rem] leading-[1.55] text-fg-2">本地文件夹只在 MailHub 内归类邮件，不改变邮箱服务器上的文件夹或邮件位置。</p>
           </div>
-        </Modal>
+        </SettingsDialog>
       )}
     </aside>
   );

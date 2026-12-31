@@ -108,7 +108,7 @@ impl Service {
     // ---------- 发送 ----------
 
     /// 发送邮件：组装 MIME → SMTP 投递 → 本地"已发送"留一份（下次同步时和服务器对账）。
-    pub async fn send(&self, req: SendRequest) -> Result<SendResult> {
+    pub async fn send(&self, mut req: SendRequest) -> Result<SendResult> {
         let account = self.account_or_default(req.account_id.as_deref())?;
         let secret = self
             .load_secret(&account.id)?
@@ -120,13 +120,13 @@ impl Service {
             return Err(Error::config("请填写收件人"));
         }
         let html_body = req.html.clone().unwrap_or_default();
-        let text_body = match &req.text {
+        let mut text_body = match &req.text {
             Some(t) if !t.trim().is_empty() => t.clone(),
             _ if !html_body.trim().is_empty() => text::html_to_text(&html_body),
             _ => String::new(),
         };
-        if text_body.trim().is_empty() {
-            return Err(Error::config("邮件内容不能为空"));
+        if text_body.trim().is_empty() && req.attachments.is_empty() {
+            return Err(Error::config("请填写邮件内容或添加附件"));
         }
         let mut attachments = Vec::new();
         for a in &req.attachments {
@@ -137,6 +137,18 @@ impl Service {
                 return Err(Error::config("附件总大小超过 50MB，请压缩或删掉一些"));
             }
             attachments.push(file);
+        }
+        // 只有附件没有正文时补默认标题和正文，避免发出空标题空正文的邮件
+        if text_body.trim().is_empty() && !attachments.is_empty() {
+            let names = attachments
+                .iter()
+                .map(|a| a.filename.as_str())
+                .collect::<Vec<_>>()
+                .join("、");
+            if req.subject.trim().is_empty() {
+                req.subject = format!("附件邮件：{names}");
+            }
+            text_body = format!("此邮件仅有附件{names}");
         }
 
         let from = Addr::new(account.display_name.clone(), account.email.clone());

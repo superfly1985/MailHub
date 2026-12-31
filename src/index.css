@@ -9,27 +9,29 @@
   --bg: #eceff3;
   --surface: #f8f9fb;
   --surface-2: #e9ecf0;
+  --panel: #ffffff;
   --fg: #1b1d21;
   --fg-2: #565c66;
-  --fg-3: #848b95;
+  --fg-3: #646c78;
   --line: #dfe3e8;
   /* 激活态要一眼读出蓝，不能灰下去 */
   --accent: #2456c9;
   --accent-hover: #1e49b1;
   --accent-soft: #d8e4fc;
   --accent-fg: #1b48ba;
-  --danger: #d23f31;
-  --warning: #b96a00;
-  --success: #1a8f3c;
+  --danger: #b03226;
+  --warning: #8a5000;
+  --success: #0f6b2d;
 }
 .dark {
   color-scheme: dark;
   --bg: #1a1c20;
   --surface: #22252a;
   --surface-2: #2b2f35;
+  --panel: #25292f;
   --fg: #e8eaed;
   --fg-2: #a7adb7;
-  --fg-3: #767d88;
+  --fg-3: #8a919c;
   --line: #343840;
   --accent: #5b8def;
   --accent-hover: #729cf2;
@@ -44,6 +46,7 @@
   --color-bg: var(--bg);
   --color-surface: var(--surface);
   --color-surface-2: var(--surface-2);
+  --color-panel: var(--panel);
   --color-fg: var(--fg);
   --color-fg-2: var(--fg-2);
   --color-fg-3: var(--fg-3);
@@ -55,10 +58,11 @@
   --color-danger: var(--danger);
   --color-warning: var(--warning);
   --color-success: var(--success);
+  /* 英文和数字继续走 Segoe UI，中文走更清晰的 Noto Sans SC；缺字体时依次退到鸿蒙和微软雅黑 */
   --font-sans:
-    "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, "PingFang SC",
-    "Helvetica Neue", Arial, sans-serif;
-  --font-mono: "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
+    "Segoe UI", "Noto Sans SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui,
+    -apple-system, "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, "SF Mono", Menlo, "Noto Sans SC", monospace;
 }
 
 /* ---------- 基础 ---------- */

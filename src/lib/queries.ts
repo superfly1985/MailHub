@@ -193,14 +193,12 @@ export function useMailActions() {
 
 export const useSendMail = () => {
   const qc = useQueryClient();
-  const pushToast = useUi((s) => s.pushToast);
   return useMutation({
     mutationFn: (req: SendRequest) => api.send(req),
     onSuccess: async (r) => {
-      // 写信是独立窗口：发完收起窗口，让所有窗口的列表刷新
+      // 写信是独立窗口：发完收起窗口，让所有窗口的列表刷新；提示交给主窗口显示
       await refreshLists(qc);
-      pushToast({ kind: "success", text: "已发送", detail: r.warning ?? undefined });
-      await finishCompose();
+      await finishCompose({ kind: "success", text: "已发送", detail: r.warning ?? undefined });
     },
     onError: toastError,
   });
