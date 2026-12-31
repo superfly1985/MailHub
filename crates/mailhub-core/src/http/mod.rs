@@ -90,7 +90,12 @@ pub fn router(service: Arc<Service>) -> ApiRouter {
         .route("/api/groups", get(handlers::groups_list).post(handlers::group_save))
         .route("/api/groups/{id}", delete(handlers::group_delete))
         .route("/api/stats", get(handlers::stats))
-        .route("/api/settings", get(handlers::get_settings).post(handlers::save_settings))
+        .route(
+            "/api/settings",
+            get(handlers::get_settings)
+                .post(handlers::save_settings)
+                .patch(handlers::patch_settings),
+        )
         .route("/api/storage", get(handlers::storage_info).post(handlers::set_storage_dir))
         .route("/api/backup/export", post(handlers::export_backup))
         .route("/api/backup/import", post(handlers::import_backup))

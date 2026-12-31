@@ -249,14 +249,14 @@ impl Store {
             let now = super::now();
             let existing = match input.id {
                 Some(id) => {
-                    let row: Option<(bool, i64, i64)> = tx
+                    let row: Option<(bool, i64, i64, i64)> = tx
                         .query_row(
-                            "SELECT enabled, sort, active_since FROM rules WHERE id = ?1",
+                            "SELECT enabled, sort, active_since, updated_at FROM rules WHERE id = ?1",
                             params![id],
-                            |r| Ok((r.get::<_, i64>(0)? != 0, r.get(1)?, r.get(2)?)),
+                            |r| Ok((r.get::<_, i64>(0)? != 0, r.get(1)?, r.get(2)?, r.get(3)?)),
                         )
                         .optional()?;
-                    let Some((old_enabled, _old_sort, old_active_since)) = row else {
+                    let Some((old_enabled, _old_sort, old_active_since, old_updated)) = row else {
                         return Err(Error::NotFound(format!("规则不存在: {id}")));
                     };
                     let active_since = if input.enabled && !old_enabled {
@@ -274,7 +274,7 @@ impl Store {
                             conditions_json,
                             folder_ids_json,
                             active_since,
-                            now
+                            super::bump(old_updated)
                         ],
                     )?;
                     id
@@ -289,15 +289,16 @@ impl Store {
                     // 停用的等启用时再重置成启用那一刻
                     tx.execute(
                         "INSERT INTO rules(name, enabled, sort, conditions, folder_ids, \
-                           active_since, created_at, updated_at) \
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6)",
+                           active_since, created_at, updated_at, sync_id) \
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6, ?7)",
                         params![
                             name,
                             input.enabled as i32,
                             sort,
                             conditions_json,
                             folder_ids_json,
-                            now
+                            now,
+                            uuid::Uuid::new_v4().simple().to_string()
                         ],
                     )?;
                     tx.last_insert_rowid()
@@ -311,8 +312,27 @@ impl Store {
     }
 
     pub fn delete_rule(&self, id: i64) -> Result<()> {
-        self.lock()
-            .execute("DELETE FROM rules WHERE id = ?1", params![id])?;
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let row: Option<(String, i64)> = tx
+            .query_row(
+                "SELECT sync_id, updated_at FROM rules WHERE id = ?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if let Some((sync_id, old_updated)) = row {
+            if !sync_id.is_empty() {
+                crate::db::sync::record_tombstone(
+                    &tx,
+                    crate::db::sync::ENTITY_RULE,
+                    &sync_id,
+                    super::bump(old_updated),
+                )?;
+            }
+        }
+        tx.execute("DELETE FROM rules WHERE id = ?1", params![id])?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -361,6 +381,9 @@ impl Store {
                              VALUES (?1, ?2, 'rule', ?3)",
                             params![mid, fid, now],
                         )?;
+                        if n > 0 {
+                            crate::db::sync::clear_link_tombstone(&tx, *mid, *fid)?;
+                        }
                         added += n as i64;
                     }
                 }
@@ -404,11 +427,15 @@ impl Store {
                 continue;
             }
             for fid in &rule.folder_ids {
-                added += tx.execute(
+                let n = tx.execute(
                     "INSERT OR IGNORE INTO message_local_folders(message_id, folder_id, source, added_at) \
                      VALUES (?1, ?2, 'rule', ?3)",
                     params![message_id, fid, now],
                 )?;
+                if n > 0 {
+                    crate::db::sync::clear_link_tombstone(&tx, message_id, *fid)?;
+                }
+                added += n;
             }
         }
         tx.commit()?;

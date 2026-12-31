@@ -119,6 +119,7 @@ export function SettingsModal() {
   const pushToast = useUi((s) => s.pushToast);
   const { data: savedSettings } = useSettings();
   const [form, setForm] = useState<AppSettings | null>(null);
+  const [baseline, setBaseline] = useState<AppSettings | null>(null);
   const [saving, setSaving] = useState(false);
   const [version, setVersion] = useState("");
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -126,16 +127,19 @@ export function SettingsModal() {
   const closeRef = useRef<() => void>(() => {});
   const confirmingRef = useRef(false);
 
-  const dirty = !!form && !!savedSettings && JSON.stringify(form) !== JSON.stringify(savedSettings);
+  // 和打开弹窗时的基线比：保存时只提交改过的字段，别处同时改的设置不会被这份表单盖掉
+  const dirty = !!form && !!baseline && JSON.stringify(form) !== JSON.stringify(baseline);
   const activeTab = TABS.find((t) => t.key === tab) ?? TABS[0];
 
   useEffect(() => {
     if (open) {
       setForm(savedSettings ?? null);
+      setBaseline(savedSettings ?? null);
       setSaving(false);
       void system.info().then((i) => setVersion(i.version)).catch(() => {});
     } else {
       setForm(null);
+      setBaseline(null);
       setSaving(false);
     }
     // 只在打开 / 关闭时同步一次表单，避免后台查询更新覆盖正在编辑的内容
@@ -143,7 +147,10 @@ export function SettingsModal() {
   }, [open]);
 
   useEffect(() => {
-    if (open && savedSettings && form === null) setForm(savedSettings);
+    if (open && savedSettings && form === null) {
+      setForm(savedSettings);
+      setBaseline(savedSettings);
+    }
   }, [open, savedSettings, form]);
 
   const confirmDiscard = async (): Promise<boolean> => {
@@ -168,6 +175,7 @@ export function SettingsModal() {
     if (tab === "general" && dirty) {
       if (!(await confirmDiscard())) return;
       setForm(savedSettings ?? null);
+      setBaseline(savedSettings ?? null);
     }
     closeSettings();
   };
@@ -178,6 +186,7 @@ export function SettingsModal() {
     if (tab === "general" && dirty) {
       if (!(await confirmDiscard())) return;
       setForm(savedSettings ?? null);
+      setBaseline(savedSettings ?? null);
     }
     openSettings(next);
   };
@@ -186,9 +195,18 @@ export function SettingsModal() {
     if (!form || saving) return;
     setSaving(true);
     try {
-      const saved = await api.saveSettings(form);
+      const patch: Partial<AppSettings> = {};
+      if (baseline) {
+        for (const key of Object.keys(form) as Array<keyof AppSettings>) {
+          if (form[key] !== baseline[key]) {
+            (patch as Record<string, AppSettings[keyof AppSettings]>)[key] = form[key];
+          }
+        }
+      }
+      const saved = Object.keys(patch).length ? await api.patchSettings(patch) : await api.settings();
       qc.setQueryData(["settings"], saved);
       setForm(saved);
+      setBaseline(saved);
       pushToast({ kind: "success", text: "设置已保存" });
     } catch (e) {
       toastError(e);
@@ -870,7 +888,7 @@ function BackupSection() {
     <>
       <SettingCard
         title="备份与恢复"
-        description="导出一个密码保护的备份文件，包含账号、授权码、通讯录和偏好设置；换电脑或重装后导入即可恢复。"
+        description="导出一个密码保护的备份文件（先压缩再加密），包含账号、授权码、通讯录、邮件组、本地文件夹、规则和归类、设置偏好；换电脑或重装后导入即可恢复（草稿不同步）。"
       >
         <div className="space-y-2.5 border-t border-line/70 px-4 py-3.5">
           <div className="text-[0.857rem] leading-[1.55] text-fg-2">备份文件使用 PBKDF2 + AES-256-GCM 加密，密码不会保存。</div>
@@ -988,7 +1006,7 @@ function BackupModal({ mode, onClose }: { mode: { kind: "export" | "import"; pat
         )}
         {mode.kind === "import" && (
           <p className="text-[0.857rem] leading-[1.6] text-fg-2">
-            恢复会按邮箱对上现有账号并更新配置和授权码，通讯录按邮箱去重，偏好设置用备份里的覆盖。
+            恢复会按邮箱对上现有账号并更新配置和授权码；通讯录、邮件组合并时新的修改优先，本地文件夹、规则、归类一并恢复，设置偏好用备份里的覆盖。
           </p>
         )}
       </div>
@@ -1310,14 +1328,14 @@ function CloudAccountSection() {
       <>
         <SettingCard
           title="云端账号"
-          description="注册一个云端账号，邮箱账号、授权码、通讯录和偏好会自动加密同步到备份服务器；换电脑用同一个账号登录就能找回来。密码不出本机，服务器只存密文。"
+          description="注册一个云端账号，邮箱账号、授权码、通讯录、邮件组、本地文件夹、规则和归类、设置偏好会自动压缩加密同步到备份服务器（草稿不同步；分栏比例、折叠账号只存本机）；换电脑用同一个账号登录就能找回来。密码不出本机，服务器只存密文。"
         >
           <div className="space-y-3 border-t border-line/70 px-4 py-3.5">
             {status.needs_relogin && (
               <div className="flex items-start gap-2 rounded-[0.643rem] border border-warning/40 bg-warning/5 px-3 py-2.5 text-[0.857rem] leading-[1.55]">
                 <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
                 <span>
-                  账号 <b>{status.username}</b> 的登录已过期，本机暂停同步。用原来的用户名和密码重新登录即可接着用。
+                  账号 <b>{status.username}</b> 需要重新登录（换机恢复或登录已过期），本机暂停同步。用原来的用户名和密码登录即可接着用。
                 </span>
               </div>
             )}
@@ -1411,7 +1429,7 @@ function CloudAccountSection() {
         <div className="mx-4 mb-3 flex items-start gap-2 rounded-[0.643rem] border border-line/70 bg-bg/50 px-3 py-2.5 text-[0.857rem] leading-[1.55] text-fg-2">
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
           <span>
-            账号、通讯录、偏好有变化时自动上传；换电脑登录同一账号，改动会先合并再上传，不会互相覆盖。密码只在本机参与密钥派生，服务器只保存密文。
+            账号、通讯录资料、邮件组、本地文件夹、规则、邮件归类、设置偏好有变化时自动上传（草稿和联系人来往统计不同步；分栏比例、折叠账号只存本机）；备份先压缩再加密。换电脑登录同一账号，改动会先合并再上传，删除操作也会同步，不会互相覆盖。密码只在本机参与密钥派生，服务器只保存密文。
           </span>
         </div>
 

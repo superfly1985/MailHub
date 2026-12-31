@@ -1,9 +1,10 @@
-//! 云端账号（设置里的「账号管理」）：本地注册/登录用户名 + 密码，登录后自动把
-//! 账号/通讯录/偏好备份到自己的备份服务器，换电脑登录同一账号就能同步回来。
+//! 云端账号（设置里的「云端账号」）：本地注册/登录用户名 + 密码，登录后自动把
+//! 账号、通讯录资料、邮件组、本地文件夹、规则、归类、设置偏好备份到自己的备份服务器，
+//! 换电脑登录同一账号就能同步回来；分栏比例、折叠账号等界面状态和联系人来往统计只存本机。
 //! 零知识不变：密码不出本机——客户端用 PBKDF2(密码, 盐) 派生 auth_key 发给
 //! 服务器，服务器只存它的哈希当登录凭证；备份密文仍然用密码直接加密。
 //!
-//! 账号、通讯录、偏好变动后由 OnlineWorker 防抖上传；多端同步靠版本基线：
+//! 账号、通讯录、邮件组、本地文件夹、规则、归类、设置偏好变动后由 OnlineWorker 防抖上传；待上传标记落库，启动后自动补传；多端同步靠版本基线：
 //! 上传带上自己见过的最新版本，云端有没见过的版本就先合并再推。
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -93,7 +94,7 @@ pub(crate) fn save_state(ctx: &Ctx, st: &OnlineState) -> Result<()> {
     ctx.store.set_kv(KV_STATE, &serde_json::to_string(st)?)
 }
 
-fn server_base(st: &OnlineState) -> String {
+pub(crate) fn server_base(st: &OnlineState) -> String {
     if !st.server.trim().is_empty() {
         return st.server.trim().trim_end_matches('/').to_string();
     }
@@ -213,10 +214,13 @@ fn upload_current(ctx: &Ctx, sync: &SyncManager, prune: bool, password_override:
         }
         let (data, _) = super::backup::collect_backup_data(ctx)?;
         let plain = serde_json::to_vec(&data)?;
-        if plain.len() > MAX_BLOB {
-            return Err(Error::general("备份内容超过 2MB 上限，先清理一下不需要的账号"));
-        }
         let blob = encrypt_backup(&plain, encrypt_password)?;
+        // 快照先压缩再加密，服务器只看最终密文大小
+        if blob.len() > MAX_BLOB {
+            return Err(Error::general(
+                "云端备份压缩加密后仍超过 2MB 上限，先清理一下不需要的账号、本地文件夹归类或规则",
+            ));
+        }
         let url = if prune { format!("{base}/v1/backup?base={seen}&prune=1") } else { format!("{base}/v1/backup?base={seen}") };
         let resp = httpc::request(
             "PUT",
@@ -267,57 +271,81 @@ fn merge_latest(ctx: &Ctx, sync: &SyncManager, base: &str, auth: &str, password:
     Ok(())
 }
 
-/// 账号/通讯录/偏好变过之后由各改动点调一下；worker 会挑空上传
+fn pending_marker(ctx: &Ctx) -> Option<String> {
+    ctx.store
+        .get_kv(crate::sync::worker::ONLINE_DIRTY_KEY)
+        .ok()
+        .flatten()
+        .filter(|s| !s.is_empty())
+}
+
+/// 上传成功后只清掉这轮开始时的标记；上传期间若有新改动会写成新标记，留到下一轮
+fn upload_and_clear(ctx: &Ctx, sync: &SyncManager, marker: Option<String>) -> Result<Value> {
+    let v = upload_current(ctx, sync, false, None)?;
+    if let Some(m) = marker {
+        let _ = ctx
+            .store
+            .clear_kv_if(crate::sync::worker::ONLINE_DIRTY_KEY, &m);
+    }
+    Ok(v)
+}
+
+/// 快照内容变过之后由各改动点（或同步线程）调一下；worker 会挑空上传
 pub struct OnlineWorker {
     ctx: Arc<Ctx>,
     sync: Arc<SyncManager>,
-    dirty: AtomicBool,
     stop: AtomicBool,
 }
 
 impl OnlineWorker {
     pub fn spawn(ctx: Arc<Ctx>, sync: Arc<SyncManager>) -> Arc<Self> {
-        let w = Arc::new(Self { ctx, sync, dirty: AtomicBool::new(false), stop: AtomicBool::new(false) });
+        // 上次退出前有没传完的改动：启动后马上补传，不用等第一个 60 秒周期
+        let pending = pending_marker(&ctx).is_some();
+        if pending {
+            ctx.online_dirty.store(true, Ordering::Relaxed);
+        }
+        let w = Arc::new(Self { ctx, sync, stop: AtomicBool::new(false) });
         let w2 = Arc::clone(&w);
-        let _ = std::thread::Builder::new().name("online-backup".into()).spawn(move || w2.run());
+        let _ = std::thread::Builder::new().name("online-backup".into()).spawn(move || w2.run(pending));
         w
-    }
-
-    pub(crate) fn mark_dirty(&self) {
-        self.dirty.store(true, Ordering::Relaxed);
     }
 
     #[cfg(test)]
     pub(crate) fn is_dirty(&self) -> bool {
-        self.dirty.load(Ordering::Relaxed)
+        self.ctx.online_dirty.load(Ordering::Relaxed)
     }
 
     pub(crate) fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
     }
 
-    fn run(&self) {
+    fn run(&self, mut immediate: bool) {
         // 一秒一粒度地睡，停机指令不用等满一分钟
         let ticks = (WORKER_TICK.as_secs() as u32).max(1);
         loop {
-            for _ in 0..ticks {
-                if self.stop.load(Ordering::Relaxed) {
-                    return;
+            if immediate {
+                immediate = false;
+            } else {
+                for _ in 0..ticks {
+                    if self.stop.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_secs(1));
                 }
-                std::thread::sleep(Duration::from_secs(1));
             }
-            if !self.dirty.swap(false, Ordering::Relaxed) {
+            if !self.ctx.online_dirty.swap(false, Ordering::SeqCst) {
                 continue;
             }
             let st = match load_state(&self.ctx) {
                 Ok(s) => s,
                 Err(_) => continue,
             };
-            // 需要重新登录时别再空转重试，等用户处理
+            // 需要重新登录时别再空转重试，等用户处理；持久标记留着，登录后还能补
             if !st.enabled || st.username.is_empty() || st.needs_relogin {
                 continue;
             }
-            match upload_current(&self.ctx, &self.sync, false, None) {
+            let marker = pending_marker(&self.ctx);
+            match upload_and_clear(&self.ctx, &self.sync, marker) {
                 Ok(_) => {}
                 Err(e) => {
                     // 失败：记下次数和原因给界面提示，保持脏标记下个周期接着试
@@ -326,7 +354,7 @@ impl OnlineWorker {
                         st.last_error = Some(e.to_string());
                         let _ = save_state(&self.ctx, &st);
                     }
-                    self.dirty.store(true, Ordering::Relaxed);
+                    self.ctx.mark_online_dirty();
                 }
             }
         }
@@ -335,7 +363,7 @@ impl OnlineWorker {
 
 impl Service {
     pub(crate) fn mark_online_dirty(&self) {
-        self.online.mark_dirty();
+        self.ctx.mark_online_dirty();
     }
 
     fn require_logged_in(&self) -> Result<OnlineState> {
@@ -423,7 +451,10 @@ impl Service {
             },
         )?;
         // 第一份立刻传；失败不推翻注册（状态里能看到 last_error）
-        let upload = upload_current(&self.ctx, &self.sync, false, None).map(|v| json!({ "version": v["version"], "size": v["size"] })).unwrap_or_else(|e| json!({ "error": e.to_string() }));
+        let marker = pending_marker(&self.ctx);
+        let upload = upload_and_clear(&self.ctx, &self.sync, marker)
+            .map(|v| json!({ "version": v["version"], "size": v["size"] }))
+            .unwrap_or_else(|e| json!({ "error": e.to_string() }));
         Ok(json!({
             "user_id": v["user_id"],
             "username": username,
@@ -514,7 +545,8 @@ impl Service {
 
     /// 手动触发一次上传
     pub fn online_upload(&self) -> Result<Value> {
-        upload_current(&self.ctx, &self.sync, false, None)
+        let marker = pending_marker(&self.ctx);
+        upload_and_clear(&self.ctx, &self.sync, marker)
     }
 
     /// 用新密码重加密当前数据并上传，?prune=1 让服务器清掉旧密码加密的历史版本；
@@ -523,7 +555,14 @@ impl Service {
         check_password(new_password)?;
         self.require_logged_in()?;
         // 先用新密码把 blob 加密传上去，都成功了才换凭证、存新密码
+        let marker = pending_marker(&self.ctx);
         let out = upload_current(&self.ctx, &self.sync, true, Some(new_password.trim()))?;
+        if let Some(m) = marker {
+            let _ = self
+                .ctx
+                .store
+                .clear_kv_if(crate::sync::worker::ONLINE_DIRTY_KEY, &m);
+        }
         let salt = random_salt();
         let body = serde_json::to_vec(&json!({
             "salt": salt,
@@ -1136,10 +1175,95 @@ mod tests {
         let (service, _tmp) = service();
         add_contact(&service, "z@qq.com", "小赵");
         assert!(service.online.is_dirty());
-        service.online.dirty.store(false, Ordering::Relaxed);
+        service.ctx.online_dirty.store(false, Ordering::Relaxed);
         service
             .save_account(&crate::model::AccountInput { email: "b@163.com".into(), auth_code: Some("x".into()), ..Default::default() })
             .unwrap();
         assert!(service.online.is_dirty());
+    }
+
+    #[test]
+    fn dirty_marker_is_persisted_and_cleared_conditionally() {
+        let (service, _tmp) = service();
+        service.ctx.online_dirty.store(false, Ordering::SeqCst);
+        let _ = service
+            .ctx
+            .store
+            .clear_kv_if(crate::sync::worker::ONLINE_DIRTY_KEY, "x");
+        // 清掉测试初始可能存在的标记，再走真实保存入口
+        if let Ok(Some(old)) = service
+            .ctx
+            .store
+            .get_kv(crate::sync::worker::ONLINE_DIRTY_KEY)
+        {
+            service
+                .ctx
+                .store
+                .clear_kv_if(crate::sync::worker::ONLINE_DIRTY_KEY, &old)
+                .unwrap();
+        }
+        add_contact(&service, "first@qq.com", "甲");
+        assert!(service.online.is_dirty());
+        let first = pending_marker(&service.ctx).expect("改动后要落持久标记");
+        assert_eq!(
+            service.ctx.store.get_kv(crate::sync::worker::ONLINE_DIRTY_KEY).unwrap(),
+            Some(first.clone())
+        );
+        // 模拟上传开始时的内存复位，再发生新改动：标记要换成新的
+        service.ctx.online_dirty.store(false, Ordering::SeqCst);
+        add_contact(&service, "second@qq.com", "乙");
+        let second = pending_marker(&service.ctx).unwrap();
+        assert_ne!(first, second);
+        // 旧标记不能清掉新标记；新标记清完才算干净
+        assert!(!service
+            .ctx
+            .store
+            .clear_kv_if(crate::sync::worker::ONLINE_DIRTY_KEY, &first)
+            .unwrap());
+        assert_eq!(pending_marker(&service.ctx), Some(second.clone()));
+        assert!(service
+            .ctx
+            .store
+            .clear_kv_if(crate::sync::worker::ONLINE_DIRTY_KEY, &second)
+            .unwrap());
+        assert_eq!(pending_marker(&service.ctx), None);
+    }
+
+    #[test]
+    fn manual_upload_clears_pending_marker() {
+        let (service, _tmp) = service();
+        let fake = Fake::start(false);
+        seed_server_url(&service, &fake.base);
+        add_contact(&service, "m@qq.com", "小马");
+        service.online_register("alice", "password123", None).unwrap();
+        // 注册上传后：标记已清，再改动再手动上传也会清
+        assert_eq!(pending_marker(&service.ctx), None);
+        add_contact(&service, "n@qq.com", "小牛");
+        assert!(pending_marker(&service.ctx).is_some());
+        service.online_upload().unwrap();
+        assert_eq!(pending_marker(&service.ctx), None);
+    }
+
+    #[test]
+    fn startup_worker_uploads_persisted_pending_change() {
+        let (service, _tmp) = service();
+        let fake = Fake::start(false);
+        seed_server_url(&service, &fake.base);
+        add_contact(&service, "a@qq.com", "小甲");
+        service.online_register("alice", "password123", None).unwrap();
+        assert_eq!(fake.state().user.as_ref().unwrap().next_version, 1);
+        // 模拟退出前又改了数据但没来得及上传：只有持久标记留在库里
+        add_contact(&service, "b@qq.com", "小乙");
+        assert!(pending_marker(&service.ctx).is_some());
+        let worker = OnlineWorker::spawn(Arc::clone(&service.ctx), Arc::clone(&service.sync));
+        for _ in 0..60 {
+            if fake.state().user.as_ref().unwrap().next_version >= 2 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(fake.state().user.as_ref().unwrap().next_version, 2);
+        assert_eq!(pending_marker(&service.ctx), None);
+        worker.stop();
     }
 }

@@ -131,18 +131,30 @@ impl Store {
                 }
             }
 
+            let now = super::now();
             let id = match input.id {
                 Some(id) => {
+                    let old_updated: i64 = tx.query_row(
+                        "SELECT updated_at FROM local_folders WHERE id = ?1",
+                        params![id],
+                        |r| r.get(0),
+                    )?;
                     tx.execute(
-                        "UPDATE local_folders SET name = ?2, parent_id = ?3 WHERE id = ?1",
-                        params![id, name, input.parent_id],
+                        "UPDATE local_folders SET name = ?2, parent_id = ?3, updated_at = ?4 WHERE id = ?1",
+                        params![id, name, input.parent_id, super::bump(old_updated)],
                     )?;
                     id
                 }
                 None => {
                     tx.execute(
-                        "INSERT INTO local_folders(name, parent_id, created_at) VALUES (?1, ?2, ?3)",
-                        params![name, input.parent_id, super::now()],
+                        "INSERT INTO local_folders(name, parent_id, created_at, sync_id, updated_at) \
+                         VALUES (?1, ?2, ?3, ?4, ?3)",
+                        params![
+                            name,
+                            input.parent_id,
+                            now,
+                            uuid::Uuid::new_v4().simple().to_string()
+                        ],
                     )?;
                     tx.last_insert_rowid()
                 }
@@ -161,38 +173,55 @@ impl Store {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
 
-        let removed_ids: Vec<i64> = {
+        let removed: Vec<(i64, String, i64)> = {
             let mut stmt = tx.prepare(
                 "WITH RECURSIVE subtree(id) AS ( \
                    SELECT ?1 \
                    UNION ALL \
                    SELECT lf.id FROM local_folders lf JOIN subtree s ON lf.parent_id = s.id \
-                 ) SELECT id FROM subtree",
+                 ) SELECT lf.id, lf.sync_id, lf.updated_at FROM local_folders lf JOIN subtree s ON lf.id = s.id",
             )?;
             let rows = stmt
-                .query_map(params![id], |r| r.get(0))?
+                .query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             rows
         };
+        let removed_ids: Vec<i64> = removed.iter().map(|r| r.0).collect();
+        let max_updated = removed.iter().map(|r| r.2).max().unwrap_or(0);
+        let tombstone_at = super::bump(max_updated);
+        for (_, sync_id, _) in &removed {
+            if !sync_id.is_empty() {
+                crate::db::sync::record_tombstone(
+                    &tx,
+                    crate::db::sync::ENTITY_FOLDER,
+                    sync_id,
+                    tombstone_at,
+                )?;
+            }
+        }
 
         // 外键 already ON；删父级会级联删子文件夹和 message_local_folders，但不会删 messages
         tx.execute("DELETE FROM local_folders WHERE id = ?1", params![id])?;
 
-        let rules: Vec<(i64, String)> = {
-            let mut stmt = tx.prepare("SELECT id, folder_ids FROM rules")?;
+        let rules: Vec<(i64, String, i64)> = {
+            let mut stmt = tx.prepare("SELECT id, folder_ids, updated_at FROM rules")?;
             let rows = stmt
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             rows
         };
-        for (rule_id, raw) in rules {
+        for (rule_id, raw, old_updated) in rules {
             let mut folder_ids: Vec<i64> = serde_json::from_str(&raw).unwrap_or_default();
             let before = folder_ids.len();
             folder_ids.retain(|fid| !removed_ids.contains(fid));
             if folder_ids.len() != before {
                 tx.execute(
                     "UPDATE rules SET folder_ids = ?2, updated_at = ?3 WHERE id = ?1",
-                    params![rule_id, serde_json::to_string(&folder_ids)?, super::now()],
+                    params![
+                        rule_id,
+                        serde_json::to_string(&folder_ids)?,
+                        super::bump(old_updated)
+                    ],
                 )?;
             }
         }
@@ -231,16 +260,32 @@ impl Store {
         let mut affected = 0usize;
         for id in &ids {
             let changed = if add {
-                tx.execute(
+                let n = tx.execute(
                     "INSERT OR IGNORE INTO message_local_folders(message_id, folder_id, source, added_at) \
                      VALUES (?1, ?2, 'manual', ?3)",
                     params![id, folder_id, now],
-                )?
+                )?;
+                if n > 0 {
+                    crate::db::sync::clear_link_tombstone(&tx, *id, folder_id)?;
+                }
+                n
             } else {
-                tx.execute(
+                let added_at: Option<i64> = tx
+                    .query_row(
+                        "SELECT added_at FROM message_local_folders WHERE message_id = ?1 AND folder_id = ?2",
+                        params![id, folder_id],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                let n = tx.execute(
                     "DELETE FROM message_local_folders WHERE message_id = ?1 AND folder_id = ?2",
                     params![id, folder_id],
-                )?
+                )?;
+                if n > 0 {
+                    let at = super::bump(added_at.unwrap_or(0));
+                    crate::db::sync::record_link_tombstone(&tx, *id, folder_id, at)?;
+                }
+                n
             };
             affected += changed;
         }

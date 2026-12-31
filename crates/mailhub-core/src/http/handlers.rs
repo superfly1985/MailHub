@@ -405,6 +405,13 @@ pub async fn save_settings(State(s): State<Arc<Service>>, Json(st): Json<AppSett
     ok(s.save_settings(st)?)
 }
 
+pub async fn patch_settings(
+    State(s): State<Arc<Service>>,
+    Json(patch): Json<crate::db::SettingsPatch>,
+) -> Api<AppSettings> {
+    ok(s.patch_settings(patch)?)
+}
+
 pub async fn sync(State(s): State<Arc<Service>>, Json(b): Json<Body>) -> Api<Vec<SyncReport>> {
     ok(s.sync_now(b.account_id.as_deref()).await)
 }

@@ -4,7 +4,7 @@ use crate::error::*;
 use crate::model::{Contact, ContactInput};
 use crate::db::Store;
 
-const COLS: &str = "id, name, email, note, grp, source, hit_count, first_seen, last_seen, enabled";
+const COLS: &str = "id, name, email, note, grp, source, hit_count, first_seen, last_seen, enabled, updated_at";
 
 fn row(r: &Row) -> rusqlite::Result<Contact> {
     Ok(Contact {
@@ -18,6 +18,7 @@ fn row(r: &Row) -> rusqlite::Result<Contact> {
         first_seen: r.get(7)?,
         last_seen: r.get(8)?,
         enabled: r.get(9)?,
+        updated_at: r.get(10)?,
     })
 }
 
@@ -82,13 +83,15 @@ impl Store {
         let group = input.group.trim().to_string();
         match existing {
             Some(c) => {
+                let stamp = super::bump(c.updated_at);
                 conn.execute(
                     "UPDATE contacts SET name = CASE WHEN ?2 = '' THEN name ELSE ?2 END, \
                        note = CASE WHEN ?3 = '' THEN note ELSE ?3 END, \
                        grp = CASE WHEN ?4 = '' THEN grp ELSE ?4 END, \
-                       source = CASE WHEN ?5 = 'manual' THEN 'manual' ELSE source END \
+                       source = CASE WHEN ?5 = 'manual' THEN 'manual' ELSE source END, \
+                       updated_at = ?6 \
                      WHERE id = ?1",
-                    params![c.id, name, note, group, source],
+                    params![c.id, name, note, group, source, stamp],
                 )?;
                 Ok(Contact {
                     name: if name.is_empty() { c.name } else { name },
@@ -99,13 +102,14 @@ impl Store {
                     } else {
                         c.source
                     },
+                    updated_at: stamp,
                     ..c
                 })
             }
             None => {
                 conn.execute(
                     "INSERT INTO contacts(name, email, note, grp, source, hit_count, first_seen, \
-                       last_seen) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?6)",
+                       last_seen, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?6, ?6)",
                     params![name, email, note, group, source, now],
                 )?;
                 let id = conn.last_insert_rowid();
@@ -120,6 +124,7 @@ impl Store {
                     first_seen: now,
                     last_seen: now,
                     enabled: true,
+                    updated_at: now,
                 })
             }
         }
@@ -153,7 +158,7 @@ impl Store {
             None => {
                 conn.execute(
                     "INSERT INTO contacts(name, email, note, grp, source, hit_count, first_seen, \
-                       last_seen) VALUES (?1, ?2, '', '', 'auto', 1, ?3, ?3)",
+                       last_seen, updated_at) VALUES (?1, ?2, '', '', 'auto', 1, ?3, ?3, ?3)",
                     params![name.trim(), email, at],
                 )?;
                 Ok(true)
@@ -164,8 +169,8 @@ impl Store {
     /// 把自动收集的联系人转为正式联系人。
     pub fn promote_contact(&self, id: i64) -> Result<()> {
         self.lock().execute(
-            "UPDATE contacts SET source = 'manual' WHERE id = ?1",
-            params![id],
+            "UPDATE contacts SET source = 'manual', updated_at = MAX(updated_at + 1, ?2) WHERE id = ?1",
+            params![id, super::now()],
         )?;
         Ok(())
     }
@@ -173,15 +178,35 @@ impl Store {
     /// 停用/启用：停用后写信联想不再带出这个人，但来往统计照常累加。
     pub fn set_contact_enabled(&self, id: i64, enabled: bool) -> Result<()> {
         self.lock().execute(
-            "UPDATE contacts SET enabled = ?2 WHERE id = ?1",
-            params![id, enabled],
+            "UPDATE contacts SET enabled = ?2, updated_at = MAX(updated_at + 1, ?3) WHERE id = ?1",
+            params![id, enabled, super::now()],
         )?;
         Ok(())
     }
 
     pub fn delete_contact(&self, id: i64) -> Result<()> {
-        self.lock()
-            .execute("DELETE FROM contacts WHERE id = ?1", params![id])?;
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let row: Option<(String, i64)> = tx
+            .query_row(
+                "SELECT email, updated_at FROM contacts WHERE id = ?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if let Some((email, old_updated)) = row {
+            tx.execute("DELETE FROM contacts WHERE id = ?1", params![id])?;
+            let key = email.trim().to_lowercase();
+            if !key.is_empty() {
+                crate::db::sync::record_tombstone(
+                    &tx,
+                    crate::db::sync::ENTITY_CONTACT,
+                    &key,
+                    super::bump(old_updated),
+                )?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -212,16 +237,77 @@ impl Store {
         Ok(rows)
     }
 
-    /// 备份恢复用：邮箱没见过就整条插入（连来源和统计一起），见过的跳过、保留本地记录。
+    /// 备份恢复/多机合并：按邮箱对上，资料按 updated_at 取新，来源不降级。
+    /// 来往统计只属于本机，远端带来的统计直接忽略（新记录记 0）。
     /// 返回是否新插入。
     pub fn restore_contact(&self, c: &Contact) -> Result<bool> {
-        let conn = self.lock();
-        let n = conn.execute(
-            "INSERT OR IGNORE INTO contacts(name, email, note, grp, source, hit_count, first_seen, last_seen, enabled) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![c.name, c.email, c.note, c.group, c.source, c.hit_count, c.first_seen, c.last_seen, c.enabled],
-        )?;
-        Ok(n > 0)
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let key = c.email.trim().to_lowercase();
+        if key.is_empty() {
+            return Ok(false);
+        }
+        if let Some(at) = crate::db::sync::tombstone_at(&tx, crate::db::sync::ENTITY_CONTACT, &key)? {
+            if at >= c.updated_at {
+                return Ok(false);
+            }
+            crate::db::sync::clear_tombstone(&tx, crate::db::sync::ENTITY_CONTACT, &key)?;
+        }
+        let existing: Option<Contact> = tx
+            .query_row(
+                &format!("SELECT {COLS} FROM contacts WHERE email = ?1 COLLATE NOCASE"),
+                params![key],
+                row,
+            )
+            .optional()?;
+        match existing {
+            Some(local) => {
+                let rank = |s: &str| match s {
+                    "manual" => 3,
+                    "import" => 2,
+                    "auto" => 1,
+                    _ => 0,
+                };
+                // 自动收集的联系人只更新统计，不能用更新的时间戳把别人手工补的备注/标签冲掉
+                let take_remote =
+                    c.updated_at > local.updated_at && rank(&c.source) >= rank(&local.source);
+                let source = if rank(&c.source) > rank(&local.source) {
+                    c.source.clone()
+                } else {
+                    local.source.clone()
+                };
+                let name = if take_remote { c.name.clone() } else { local.name.clone() };
+                let note = if take_remote { c.note.clone() } else { local.note.clone() };
+                let group = if take_remote { c.group.clone() } else { local.group.clone() };
+                let enabled = if take_remote { c.enabled } else { local.enabled };
+                let updated_at = if take_remote { c.updated_at } else { local.updated_at };
+                tx.execute(
+                    "UPDATE contacts SET name = ?2, note = ?3, grp = ?4, source = ?5, \
+                       enabled = ?6, updated_at = ?7 \
+                     WHERE id = ?1",
+                    params![local.id, name, note, group, source, enabled, updated_at],
+                )?;
+                tx.commit()?;
+                Ok(false)
+            }
+            None => {
+                tx.execute(
+                    "INSERT INTO contacts(name, email, note, grp, source, hit_count, first_seen, \
+                       last_seen, enabled, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, 0, 0, 0, ?6, ?7)",
+                    params![
+                        c.name,
+                        c.email,
+                        c.note,
+                        c.group,
+                        c.source,
+                        c.enabled,
+                        c.updated_at
+                    ],
+                )?;
+                tx.commit()?;
+                Ok(true)
+            }
+        }
     }
 
     /// 按邮箱批量查，给写信自动补全用。停用的联系人不出现在联想里。
@@ -242,8 +328,8 @@ impl Store {
     /// 传空串表示清除标签。
     pub fn set_contact_group_by_email(&self, email: &str, group: &str) -> Result<bool> {
         let n = self.lock().execute(
-            "UPDATE contacts SET grp = ?2 WHERE email = ?1 COLLATE NOCASE",
-            params![email.trim(), group.trim()],
+            "UPDATE contacts SET grp = ?2, updated_at = MAX(updated_at + 1, ?3) WHERE email = ?1 COLLATE NOCASE",
+            params![email.trim(), group.trim(), super::now()],
         )?;
         Ok(n > 0)
     }

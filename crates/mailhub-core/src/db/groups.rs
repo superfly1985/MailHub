@@ -54,31 +54,35 @@ impl Store {
                 .query_row("SELECT id FROM mail_groups WHERE name = ?1", params![&name], |r| r.get(0))
                 .optional()?;
             let tx = conn.transaction()?;
-            let (id, created_at) = match input.id.as_deref() {
+            let (id, created_at, updated_at) = match input.id.as_deref() {
                 Some(id) => {
                     if let Some(other) = &by_name {
                         if other != id {
                             return Err(Error::general(format!("已有同名邮件组「{name}」")));
                         }
                     }
-                    let created: i64 = tx
-                        .query_row("SELECT created_at FROM mail_groups WHERE id = ?1", params![id], |r| r.get(0))
+                    let (created, old_updated): (i64, i64) = tx
+                        .query_row(
+                            "SELECT created_at, updated_at FROM mail_groups WHERE id = ?1",
+                            params![id],
+                            |r| Ok((r.get(0)?, r.get(1)?)),
+                        )
                         .optional()?
                         .ok_or_else(|| Error::general(format!("邮件组不存在: {id}")))?;
-                    (id.to_string(), created)
+                    (id.to_string(), created, super::bump(old_updated))
                 }
                 None => {
                     if by_name.is_some() {
                         return Err(Error::general(format!("已有同名邮件组「{name}」")));
                     }
-                    (uuid::Uuid::new_v4().simple().to_string(), super::now())
+                    let now = super::now();
+                    (uuid::Uuid::new_v4().simple().to_string(), now, now)
                 }
             };
-            let now = super::now();
             tx.execute(
                 "INSERT INTO mail_groups(id, name, created_at, updated_at) VALUES (?1, ?2, ?3, ?4) \
                  ON CONFLICT(id) DO UPDATE SET name = ?2, updated_at = ?4",
-                params![&id, &name, &created_at, &now],
+                params![&id, &name, &created_at, &updated_at],
             )?;
             tx.execute("DELETE FROM mail_group_members WHERE group_id = ?1", params![&id])?;
             let mut seen = std::collections::HashSet::new();
@@ -100,58 +104,121 @@ impl Store {
     }
 
     pub fn delete_group(&self, id: &str) -> Result<()> {
-        // foreign_keys 已开，成员跟着 CASCADE
-        self.lock()
-            .execute("DELETE FROM mail_groups WHERE id = ?1", params![id])?;
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let exists: Option<(String, i64)> = tx
+            .query_row(
+                "SELECT id, updated_at FROM mail_groups WHERE id = ?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if let Some((id, old_updated)) = exists {
+            // foreign_keys 已开，成员跟着 CASCADE
+            tx.execute("DELETE FROM mail_groups WHERE id = ?1", params![&id])?;
+            crate::db::sync::record_tombstone(
+                &tx,
+                crate::db::sync::ENTITY_GROUP,
+                &id,
+                super::bump(old_updated),
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
-    /// 备份恢复/多机合并：同名组就并成员进去（跨设备是并集语义，删除不传播），
-    /// 没见过的整组插入（沿用备份里的 id 和时间）。返回是否新插入。
-    pub fn restore_group(&self, g: &MailGroup) -> Result<bool> {
-        let conn = self.lock();
-        let existing: Option<String> = conn
-            .query_row("SELECT id FROM mail_groups WHERE name = ?1", params![&g.name], |r| r.get(0))
-            .optional()?;
-        let valid = |m: &GroupMember| {
+    fn replace_group_members(conn: &rusqlite::Connection, id: &str, members: &[GroupMember]) -> Result<()> {
+        conn.execute("DELETE FROM mail_group_members WHERE group_id = ?1", params![id])?;
+        let mut seen = std::collections::HashSet::new();
+        for m in members {
             let email = m.email.trim();
-            !email.is_empty() && email.contains('@')
-        };
-        match existing {
-            Some(id) => {
-                let mut merged = false;
-                for m in &g.members {
-                    if !valid(m) {
-                        continue;
-                    }
-                    let n = conn.execute(
-                        "INSERT OR IGNORE INTO mail_group_members(group_id, email, name) VALUES (?1, ?2, ?3)",
-                        params![&id, m.email.trim(), m.name.trim()],
-                    )?;
-                    merged = merged || n > 0;
-                }
-                if merged {
-                    conn.execute("UPDATE mail_groups SET updated_at = ?2 WHERE id = ?1", params![&id, super::now()])?;
-                }
-                Ok(false)
+            if email.is_empty() || !email.contains('@') || !seen.insert(email.to_ascii_lowercase()) {
+                continue;
             }
-            None => {
-                conn.execute(
-                    "INSERT INTO mail_groups(id, name, created_at, updated_at) VALUES (?1, ?2, ?3, ?4)",
-                    params![&g.id, &g.name, &g.created_at, &g.updated_at],
-                )?;
-                for m in &g.members {
-                    if !valid(m) {
-                        continue;
-                    }
-                    conn.execute(
-                        "INSERT OR IGNORE INTO mail_group_members(group_id, email, name) VALUES (?1, ?2, ?3)",
-                        params![&g.id, m.email.trim(), m.name.trim()],
-                    )?;
+            conn.execute(
+                "INSERT OR IGNORE INTO mail_group_members(group_id, email, name) VALUES (?1, ?2, ?3)",
+                params![id, email, m.name.trim()],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// 备份恢复/多机合并：按 id（或同名老数据）对上，整组按 updated_at 取新；
+    /// 删除通过墓碑传播。返回是否新插入。
+    pub fn restore_group(&self, g: &MailGroup) -> Result<bool> {
+        let name = g.name.trim();
+        if g.id.trim().is_empty() || name.is_empty() {
+            return Ok(false);
+        }
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        if let Some(at) = crate::db::sync::tombstone_at(&tx, crate::db::sync::ENTITY_GROUP, &g.id)? {
+            if at >= g.updated_at {
+                return Ok(false);
+            }
+            crate::db::sync::clear_tombstone(&tx, crate::db::sync::ENTITY_GROUP, &g.id)?;
+        }
+        let by_id: Option<(String, i64)> = tx
+            .query_row(
+                "SELECT name, updated_at FROM mail_groups WHERE id = ?1",
+                params![&g.id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if let Some((_local_name, local_updated)) = by_id {
+            if g.updated_at > local_updated {
+                let conflict: Option<String> = tx
+                    .query_row(
+                        "SELECT id FROM mail_groups WHERE name = ?1 COLLATE NOCASE AND id <> ?2 LIMIT 1",
+                        params![name, &g.id],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                if conflict.is_some() {
+                    return Ok(false);
                 }
-                Ok(true)
+                let local_created: i64 = tx.query_row(
+                    "SELECT created_at FROM mail_groups WHERE id = ?1",
+                    params![&g.id],
+                    |r| r.get(0),
+                )?;
+                tx.execute(
+                    "UPDATE mail_groups SET name = ?2, updated_at = ?3 WHERE id = ?1",
+                    params![&g.id, name, g.updated_at],
+                )?;
+                let created = if local_created > 0 { local_created } else { g.created_at };
+                tx.execute(
+                    "UPDATE mail_groups SET created_at = ?2 WHERE id = ?1",
+                    params![&g.id, created],
+                )?;
+                Self::replace_group_members(&tx, &g.id, &g.members)?;
+            }
+            tx.commit()?;
+            return Ok(false);
+        }
+        // 老数据里没有 id 对应、只有同名组：按更新时间决定保留哪边
+        let by_name: Option<(String, i64)> = tx
+            .query_row(
+                "SELECT id, updated_at FROM mail_groups WHERE name = ?1 COLLATE NOCASE LIMIT 1",
+                params![name],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if let Some((local_id, local_updated)) = by_name {
+            if g.updated_at > local_updated {
+                tx.execute("DELETE FROM mail_groups WHERE id = ?1", params![&local_id])?;
+            } else {
+                tx.commit()?;
+                return Ok(false);
             }
         }
+        tx.execute(
+            "INSERT INTO mail_groups(id, name, created_at, updated_at) VALUES (?1, ?2, ?3, ?4)",
+            params![&g.id, name, &g.created_at, &g.updated_at],
+        )?;
+        Self::replace_group_members(&tx, &g.id, &g.members)?;
+        tx.commit()?;
+        Ok(true)
     }
 }
 
@@ -196,11 +263,11 @@ mod tests {
     }
 
     #[test]
-    fn restore_merges_by_name() {
+    fn restore_merges_by_timestamp() {
         let store = Store::open_memory().unwrap();
         let local = store.save_group(&group("客户", &[("a@x.com", "")])).unwrap();
-        // 同名组从另一台设备过来：成员并进去，不建重复组
-        let remote = MailGroup {
+        // 旧版本发来的同名组比本地旧：保留本地，不把旧成员带回来
+        let old_remote = MailGroup {
             id: "other-device-id".into(),
             name: "客户".into(),
             members: vec![
@@ -210,9 +277,25 @@ mod tests {
             created_at: 1,
             updated_at: 1,
         };
-        assert!(!store.restore_group(&remote).unwrap());
+        assert!(!store.restore_group(&old_remote).unwrap());
+        let kept = store.group_by_name("客户").unwrap().unwrap();
+        assert_eq!(kept.id, local.id);
+        assert_eq!(kept.members.len(), 1);
+
+        // 新版本的同名组：整组按新内容替换（成员移除也能同步）
+        let remote = MailGroup {
+            id: "other-device-id".into(),
+            name: "客户".into(),
+            members: vec![
+                GroupMember { email: "a@x.com".into(), name: "".into() },
+                GroupMember { email: "b@x.com".into(), name: "阿二".into() },
+            ],
+            created_at: 1,
+            updated_at: local.updated_at + 10,
+        };
+        assert!(store.restore_group(&remote).unwrap());
         let merged = store.group_by_name("客户").unwrap().unwrap();
-        assert_eq!(merged.id, local.id);
+        assert_eq!(merged.id, "other-device-id");
         assert_eq!(merged.members.len(), 2);
 
         // 名字没见过的整组进来

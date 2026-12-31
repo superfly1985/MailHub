@@ -52,7 +52,7 @@ pub async fn api(
         ));
     }
     // 开机自启是系统层的事，设置保存成功后顺手应用
-    if method.eq_ignore_ascii_case("post") && path == "settings" {
+    if (method.eq_ignore_ascii_case("post") || method.eq_ignore_ascii_case("patch")) && path == "settings" {
         apply_autostart(&app, state.settings().autostart);
     }
     Ok(value)

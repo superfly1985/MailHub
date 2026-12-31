@@ -28,6 +28,8 @@ base64 = "0.22"
 
 # 备份文件的密码加密（PBKDF2 派生密钥 + AES-GCM），授权码不能明文导出
 aes-gcm = "0.10"
+# 备份快照先 deflate 压缩再加密，节省云端 2MB 空间
+flate2 = "1"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 sha2 = "0.10"
 rand = "0.8"

@@ -302,6 +302,9 @@ pub struct Contact {
     /// 关掉后不再出现在写信联想（快速检索）里；老备份没这个字段，默认开着
     #[serde(default = "default_enabled")]
     pub enabled: bool,
+    /// 资料最后修改时间；自动收集只更新统计，不算资料修改
+    #[serde(default)]
+    pub updated_at: i64,
 }
 
 fn default_enabled() -> bool {
@@ -559,6 +562,73 @@ pub struct StatsReport {
     pub by_hour: Vec<i64>,
     /// 周一..周日
     pub by_weekday: Vec<i64>,
+}
+
+/// 云端快照里的一棵本地文件夹（按 sync_id 跨设备对上，父子关系也按 sync_id 指向）。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SyncLocalFolder {
+    pub sync_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+/// 云端快照里的一条本地收信规则；folder_ids 存文件夹 sync_id。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SyncRule {
+    pub sync_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub sort: i64,
+    #[serde(default)]
+    pub conditions: RuleConditions,
+    #[serde(default)]
+    pub folder_ids: Vec<String>,
+    #[serde(default)]
+    pub active_since: i64,
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+/// 一封邮件属于某个本地文件夹的归类关系；只同步带 Message-ID 的邮件。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SyncLocalLink {
+    pub account_email: String,
+    pub message_id: String,
+    pub folder_id: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub added_at: i64,
+}
+
+/// 删除墓碑：让删除也能跨设备传播，并压住旧快照里带回来的数据。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncTombstone {
+    pub entity: String,
+    pub sync_id: String,
+    pub deleted_at: i64,
+}
+
+/// 云端账号绑定信息（只有用户名/服务器/用户 id，不含令牌和密码）。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct OnlineBinding {
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub server: String,
+    #[serde(default)]
+    pub user_id: String,
+    #[serde(default)]
+    pub registered_at: i64,
 }
 
 /// 推送给界面的事件。Tauri 原样转发给前端。

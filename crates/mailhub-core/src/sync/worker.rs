@@ -3,6 +3,7 @@
 //! 服务层的命令随时可以把 IDLE 叫醒。
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -32,6 +33,9 @@ const FULL_CHECK_INTERVAL: Duration = Duration::from_secs(600);
 /// 单次 IDLE 的上限（服务器一般 30 分钟掐断空闲连接）
 const MAX_IDLE: Duration = Duration::from_secs(1500);
 
+/// settings 表里记“有改动还没传上云端”的标记；启动时据此补传，退出前没传完也不丢
+pub const ONLINE_DIRTY_KEY: &str = "online_dirty_pending";
+
 /// 线程间共享的东西
 #[derive(Clone)]
 pub struct Ctx {
@@ -39,11 +43,23 @@ pub struct Ctx {
     pub secrets: Arc<dyn SecretStore>,
     pub paths: Arc<crate::config::AppPaths>,
     pub events: tokio::sync::broadcast::Sender<Event>,
+    /// 同步线程自动学到的联系人/命中的规则也要让云端自动上传看到
+    pub online_dirty: Arc<AtomicBool>,
 }
 
 impl Ctx {
     pub fn emit(&self, e: Event) {
         let _ = self.events.send(e);
+    }
+
+    pub fn mark_online_dirty(&self) {
+        // 每次改动都换一个唯一标记写进库里：进程立刻退出也能在下次启动补传；
+        // 上传成功后按这轮开始时的标记值条件清除，上传期间的新改动不会被误删
+        let marker = uuid::Uuid::new_v4().simple().to_string();
+        if let Err(e) = self.store.set_kv(ONLINE_DIRTY_KEY, &marker) {
+            tracing::warn!(target: "mailhub_core::sync", error = %e, "记录云端待同步标记失败");
+        }
+        self.online_dirty.store(true, Ordering::SeqCst);
     }
 }
 
@@ -1181,7 +1197,13 @@ fn fetch_and_store(
                 && !header.from.email.is_empty()
                 && !header.from.email.eq_ignore_ascii_case(&account.email)
             {
-                let _ = ctx.store.touch_sender(&header.from.email, &header.from.name, h.internal_date);
+                // 只有新增自动联系人才需要同步；老联系人的来往统计只记本机，不触发上传
+                if let Ok(true) =
+                    ctx.store
+                        .touch_sender(&header.from.email, &header.from.name, h.internal_date)
+                {
+                    ctx.mark_online_dirty();
+                }
             }
             if base + k >= cutoff {
                 fresh.push((id, h));
@@ -1193,13 +1215,15 @@ fn fetch_and_store(
                 // 正文/附件信息落库后再匹配条件；规则出错不能拖垮收信
                 let now = crate::db::now();
                 for (id, _) in &fresh {
-                    if let Err(e) = ctx.store.apply_rules_to_message(*id, now) {
-                        tracing::warn!(
+                    match ctx.store.apply_rules_to_message(*id, now) {
+                        Ok(n) if n > 0 => ctx.mark_online_dirty(),
+                        Ok(_) => {}
+                        Err(e) => tracing::warn!(
                             target: "mailhub_core::sync",
                             message_id = *id,
                             error = %e,
                             "应用本地收信规则失败"
-                        );
+                        ),
                     }
                 }
             }

@@ -122,6 +122,9 @@ impl Service {
             self.ctx().store.upsert_contact(&c, source)?;
             n += 1;
         }
+        if n > 0 {
+            self.mark_online_dirty();
+        }
         Ok(n)
     }
 
@@ -243,6 +246,13 @@ impl Service {
         self.ctx().store.save_settings(&s)?;
         self.mark_online_dirty();
         self.ctx().store.get_settings()
+    }
+
+    /// 局部更新设置：只动传入的字段，SQLite 事务里合并并给变更字段打时间戳
+    pub fn patch_settings(&self, patch: crate::db::SettingsPatch) -> Result<AppSettings> {
+        let saved = self.ctx().store.patch_settings(patch)?;
+        self.mark_online_dirty();
+        Ok(saved)
     }
 }
 

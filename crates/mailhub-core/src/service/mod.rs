@@ -161,6 +161,7 @@ impl Service {
             secrets,
             paths,
             events,
+            online_dirty: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         });
         let sync = Arc::new(SyncManager::new(ctx.clone()));
         let online = OnlineWorker::spawn(ctx.clone(), Arc::clone(&sync));
@@ -437,7 +438,9 @@ impl Service {
 
     pub fn set_default_account(&self, id: &str) -> Result<()> {
         self.ctx.store.get_account(id)?;
-        self.ctx.store.set_default_account(id)
+        self.ctx.store.set_default_account(id)?;
+        self.mark_online_dirty();
+        Ok(())
     }
 
     pub fn delete_account(&self, id: &str) -> Result<()> {

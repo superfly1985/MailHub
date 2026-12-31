@@ -11,11 +11,15 @@ impl Service {
     }
 
     pub fn save_local_folder(&self, input: &LocalFolderInput) -> Result<LocalFolder> {
-        self.ctx().store.save_local_folder(input)
+        let folder = self.ctx().store.save_local_folder(input)?;
+        self.mark_online_dirty();
+        Ok(folder)
     }
 
     pub fn delete_local_folder(&self, id: i64) -> Result<()> {
-        self.ctx().store.delete_local_folder(id)
+        self.ctx().store.delete_local_folder(id)?;
+        self.mark_online_dirty();
+        Ok(())
     }
 
     pub fn list_rules(&self) -> Result<Vec<LocalRule>> {
@@ -23,18 +27,30 @@ impl Service {
     }
 
     pub fn save_rule(&self, input: &LocalRuleInput) -> Result<LocalRule> {
-        self.ctx().store.save_rule(input)
+        let rule = self.ctx().store.save_rule(input)?;
+        self.mark_online_dirty();
+        Ok(rule)
     }
 
     pub fn delete_rule(&self, id: i64) -> Result<()> {
-        self.ctx().store.delete_rule(id)
+        self.ctx().store.delete_rule(id)?;
+        self.mark_online_dirty();
+        Ok(())
     }
 
     pub fn apply_rules(&self, rule_id: Option<i64>, preview: bool) -> Result<RuleApplyReport> {
-        self.ctx().store.apply_rules(rule_id, preview)
+        let report = self.ctx().store.apply_rules(rule_id, preview)?;
+        if !preview && report.added > 0 {
+            self.mark_online_dirty();
+        }
+        Ok(report)
     }
 
     pub fn set_local_folders(&self, ids: &[i64], folder_id: i64, add: bool) -> Result<usize> {
-        self.ctx().store.set_local_folders(ids, folder_id, add)
+        let affected = self.ctx().store.set_local_folders(ids, folder_id, add)?;
+        if affected > 0 {
+            self.mark_online_dirty();
+        }
+        Ok(affected)
     }
 }

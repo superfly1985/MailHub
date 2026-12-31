@@ -256,6 +256,9 @@ impl Store {
                      message_id = ?6 WHERE id = ?1",
                     params![id, m.uid, m.date, m.internal_date, m.size, m.message_id],
                 )?;
+                if let Some(mid) = m.message_id.as_deref().and_then(normalize_msg_id) {
+                    crate::db::sync::apply_pending_links(&tx, &m.account_id, &mid, id)?;
+                }
                 tx.commit()?;
                 return Ok((id, false));
             }
@@ -305,6 +308,9 @@ impl Store {
         )?;
         let id = tx.last_insert_rowid();
         insert_attachments(&tx, id, &m.attachments)?;
+        if let Some(mid) = m.message_id.as_deref().and_then(normalize_msg_id) {
+            crate::db::sync::apply_pending_links(&tx, &m.account_id, &mid, id)?;
+        }
         tx.commit()?;
         Ok((id, true))
     }

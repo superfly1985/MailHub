@@ -50,7 +50,7 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<T> {
+async function call<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T> {
   try {
     return await invoke<T>("api", { method, path, body });
   } catch (e) {
@@ -139,6 +139,7 @@ export const api = {
     call<StatsReport>("GET", `stats${qs({ days, account_id: accountId })}`),
   settings: () => call<AppSettings>("GET", "settings"),
   saveSettings: (s: AppSettings) => call<AppSettings>("POST", "settings", s),
+  patchSettings: (patch: Partial<AppSettings>) => call<AppSettings>("PATCH", "settings", patch),
 
   // 存储位置、备份
   storageInfo: () => call<StorageInfo>("GET", "storage"),

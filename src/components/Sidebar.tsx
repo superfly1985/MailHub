@@ -238,7 +238,7 @@ export function Sidebar() {
   useEffect(() => {
     void system.info().then((i) => setVersion(i.version)).catch(() => {});
   }, []);
-  // 每个账号的文件夹列表可以单独折叠，记住上次的取舍
+  // 每个账号的文件夹列表可以单独折叠，只在本机记住上次的取舍
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => loadPref("collapsed-accounts", {}));
   const toggle = (id: string) =>
     setCollapsed((prev) => {
